@@ -16,8 +16,6 @@ import {
 } from "../components/controlTower";
 import type { PeriodKind, StateTone } from "../components/controlTower";
 import { WorkDesk } from "./dashboard/WorkDesk";
-import { BenchSnapshot } from "../components/bench/BenchInsights";
-import { useTrainingWriter } from "../components/training/TrainingParts";
 import { PanelDashboard } from "./dashboard/PanelDashboard";
 import { HiringManagerDashboard } from "./dashboard/HiringManagerDashboard";
 import { PoExpiryPanel } from "./dashboard/PoExpiryPanel";
@@ -656,7 +654,6 @@ export function CrmDashboardPage() {
   const showRequirements = useHasRole("Sales", "Sales_Head", "RMG");
   const showRmg = useHasRole("RMG");
   /** Bench cost / 30+ days / roll-offs card (25 Nov 2026): RMG / GM / Admin / CEO. */
-  const showBenchCost = useTrainingWriter();
   const showTa = useHasRole("TA");
   const showTaTracking = isAdmin || showTa;
   const showFinance = useHasRole("Finance");
@@ -731,13 +728,11 @@ export function CrmDashboardPage() {
       {panelOnly || hmOnly || (isHm && nothingElse) ? null : isAdmin ? (
         <>
           <CeoDashboard />
-          <BenchSnapshot />
           <StartHereCard />
         </>
       ) : (
         <>
           <StartHereCard />
-          {showBenchCost && <BenchSnapshot />}
           {showCompanyFinance &&<CeoDashboard tabs={showBilling ? ["finance", "billing"] : ["finance"]} canSetTargets={canSetTargets}
             showOnAccount={(me.roles ?? []).includes("Finance")} />}
           {showPoExpiry && <PoExpiryPanel />}

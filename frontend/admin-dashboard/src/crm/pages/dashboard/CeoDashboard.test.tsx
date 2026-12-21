@@ -168,8 +168,8 @@ describe("CEO dashboard", () => {
     const ceoCall = crmGet.mock.calls.map((c: unknown[]) => String(c[0])).find((u: string) => u.startsWith("/api/dashboard/ceo"));
     expect(ceoCall).toMatch(/period=fy/);
     expect(ceoCall).toMatch(/tab=finance/);
-    expect(screen.getAllByText("₹46.0L").length).toBeGreaterThan(0);   // billed tile
-    expect(screen.getByText("Behind target")).toBeTruthy();     // alert chip
+    // 18 Dec 2026 — the clean Dashboard: no alert chips, no invoice-stage strip.
+    expect(screen.queryByText("Behind target")).toBeNull();
     // 25 Nov 2026 — the Finance tab's three dials were removed (user ask).
     expect(screen.queryByText("Collection rate")).toBeNull();
     expect(screen.queryByText(/needle = billed so far/)).toBeNull();
@@ -184,10 +184,9 @@ describe("CEO dashboard", () => {
     expect(billed?.getAttribute("target")).toBe("_blank");
     const predicted = screen.queryAllByText("Predicted revenue").map((e) => e.closest("a")).find(Boolean);
     if (predicted) expect(predicted.getAttribute("href")).toMatch(/p=insights%2Fpredicted/);
-    const due = screen.getAllByText("Due (Ex. Tax)").map((e) => e.closest("a")).find(Boolean);
+    const due = screen.getAllByText("Due").map((e) => e.closest("a")).find(Boolean);
     expect(due?.getAttribute("href")).toMatch(/p=insights%2F(billed|outstanding)/);   // no money split in this fixture → outstanding
-    const readyChip = screen.getByText("Ready to bill").closest("a");
-    expect(readyChip?.getAttribute("href")).toMatch(/insights%2Fready/);
+    expect(screen.queryByText("Ready to bill")).toBeNull();
     // Bar charts carry tick filters: series chips + a row list with All / None.
     // 9 Dec 2026 — the cash flow, ageing, who-we-bill and engagement-type panels are gone.
     expect(screen.queryAllByRole("checkbox", { name: /People cost/ }).length).toBe(0);
@@ -224,18 +223,18 @@ describe("CEO dashboard", () => {
     expect(screen.queryByText("Customers billing")).toBeNull();
     expect(screen.queryByText("Heads in period")).toBeNull();
     // The Finance reading order: alerts → unfolded (customers as series) → dials → four bar charts → the drill-down.
-    expect(screen.getByText("HARMAN is 78% of billing")).toBeTruthy();
-    expect(screen.getAllByRole("figure").length).toBe(3);
-    expect(screen.getAllByRole("checkbox", { name: "HARMAN" }).length).toBeGreaterThan(0);   // a customer is a series / a row
+    // 18 Dec 2026 — alerts, dials and the four bar-chart panels are off; the story charts and the drill-down stay.
+    expect(screen.queryByText("HARMAN is 78% of billing")).toBeNull();
+    expect(screen.queryAllByRole("figure").length).toBe(0);
     const titles = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent || "");
     const at = (t: string) => titles.findIndex((x) => x.startsWith(t));
-    expect(at("How the year unfolded")).toBeLessThan(at("Concentration"));
-    expect(at("Concentration")).toBeLessThan(at("Customer billing"));
-    expect(at("Customer billing")).toBeLessThan(at("PO runway by customer"));
-    expect(at("PO runway by customer")).toBeLessThan(at("Customer → project → person"));
+    expect(at("Concentration")).toBe(-1);
+    expect(at("Customer billing")).toBe(-1);
+    expect(at("PO runway by customer")).toBe(-1);
+    expect(at("How the year unfolded")).toBeLessThan(at("Customer → project → person"));
     expect(screen.getByText(/7.2 mo cover/)).toBeTruthy();
     // Deployed on customer sites: by customer / by location, at three zooms.
-    expect(at("Deployed on customer sites")).toBeLessThan(at("Concentration"));
+    expect(at("Deployed on customer sites")).toBeLessThan(at("Customer → project → person"));
     // 8 Nov 2026 — the story chart: series are chip buttons, the buckets a strip of buttons.
     expect(screen.getAllByRole("button", { name: /^APTIV/ }).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "By location" }));
@@ -249,19 +248,18 @@ describe("CEO dashboard", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: /Sales/ })).toBeTruthy());
     fireEvent.click(screen.getByRole("tab", { name: /Sales/ }));
     await waitFor(() => expect(screen.getByText("Infotainment engineers")).toBeTruthy());
-    expect(screen.getByText("Sales pace")).toBeTruthy();
-    expect(screen.getByText("Fulfilment pace")).toBeTruthy();
+    expect(screen.queryByText("Sales pace")).toBeNull();   // 18 Dec 2026 — dials and bar-chart panels are off
+    expect(screen.queryByText("Fulfilment pace")).toBeNull();
     expect(screen.getByText("Asha")).toBeTruthy();
     expect(screen.getByText("2 / 3")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Live (1)" })).toBeTruthy();
     // Reading order: unfolded (zoomable) → pace dials → four bar charts (customer · funnel · owner · delays) → positions.
     const titles = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent || "");
     const at = (t: string) => titles.findIndex((x) => x.startsWith(t));
-    expect(at("How the year unfolded")).toBeLessThan(at("Sales pace"));
-    expect(at("Sales pace")).toBeLessThan(at("Positions by customer"));
-    expect(at("Positions by customer")).toBeLessThan(at("Hiring-stage delays"));
-    expect(at("Hiring-stage delays")).toBeLessThan(titles.indexOf("Positions"));
-    expect(screen.getByText("1 position(s) open for 30+ days")).toBeTruthy();
+    expect(at("Positions by customer")).toBe(-1);
+    expect(at("Hiring-stage delays")).toBe(-1);
+    expect(at("How the year unfolded")).toBeLessThan(titles.indexOf("Positions"));
+    expect(screen.queryByText("1 position(s) open for 30+ days")).toBeNull();
     expect(screen.getAllByRole("button", { name: /^Positions brought in [\d,]+$/ }).length).toBe(1);
     // Onboarded internal vs external at three zooms — the toggle swaps the rows.
     expect(screen.getAllByRole("group", { name: "Months" }).length).toBe(1);
@@ -287,24 +285,19 @@ describe("CEO dashboard", () => {
     // The directory opens on "On notice" (someone is serving notice) — one list at a time.
     await waitFor(() => expect(screen.getAllByText("Chitra", { selector: "a" }).length).toBe(1));
     expect(crmGet.mock.calls.at(-1)?.[0]).toMatch(/tab=people/);
-    expect(screen.getByText("Bench costs ₹75,000 a month (33% of people cost)")).toBeTruthy();   // alert chip
-    expect(screen.getAllByRole("figure").length).toBe(3);   // utilisation · attrition · bench cost
+    expect(screen.queryByText("Bench costs ₹75,000 a month (33% of people cost)")).toBeNull();   // 18 Dec 2026 — no alert chips
+    expect(screen.queryAllByRole("figure").length).toBe(0);   // dials off
     const titles = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent || "");
     const at = (t: string) => titles.findIndex((x) => x.startsWith(t));
-    expect(at("How the year unfolded")).toBeLessThan(at("Utilisation"));
-    expect(at("Bench cost")).toBeLessThan(at("People cost by month"));
-    expect(at("People cost by month")).toBeLessThan(at("Tenure mix"));
+    expect(at("Utilisation")).toBe(-1);
+    expect(at("People cost by month")).toBe(-1);
+    expect(at("Tenure mix")).toBe(-1);
     const directory = screen.getByRole("region", { name: "People" });
-    const rolloff = screen.getByRole("heading", { name: /^Rolling off in the next 90 days/ });
-    expect(rolloff.compareDocumentPosition(directory) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(within(directory).getByRole("tab", { name: /On the bench/ }));
     expect(within(directory).getByText("Chitra", { selector: "a" })).toBeTruthy();
     fireEvent.change(within(directory).getByRole("textbox", { name: "Search people" }), { target: { value: "zzz" } });
     expect(within(directory).getByText("Nobody matches that search.")).toBeTruthy();
-    expect(screen.getAllByRole("checkbox", { name: "On the bench" }).length).toBe(2);   // by designation · tenure
     expect(screen.getAllByRole("button", { name: /^On the bench [\d,]+$/ }).length).toBe(1);   // the unfolded chart's chip
-    expect(screen.getByRole("checkbox", { name: "Engineer" })).toBeTruthy();            // designation row tick
-    expect(screen.getByText("Asha Rao")).toBeTruthy();                                   // roll-off name
     // On the CEO dashboard the tiles open the drill-down page, bench chip pre-selected
     // (HR's desk, without `drill`, keeps the Employees list link).
     const benchTile = screen.getAllByText("On the bench", { selector: "div.uppercase" })[0];

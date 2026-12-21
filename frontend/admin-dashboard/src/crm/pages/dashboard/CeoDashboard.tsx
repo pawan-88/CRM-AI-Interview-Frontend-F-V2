@@ -67,6 +67,10 @@ import {
  *  (`/api/dashboard/billing`, Finance · Admin · CEO), not a `/ceo` tab. */
 /** `approvals` (20 Nov 2026) — Admin / CEO sign off collected invoices (`/api/dashboard/invoice-approvals`). */
 export type CeoTab = "finance" | "customer" | "sales" | "people" | "billing" | "approvals";
+/** 18 Dec 2026 (user ask) — the clean Dashboard: alert chips, the invoice-stage strip,
+ *  the notes under the story chart, the dials and the four bar-chart panels are off on
+ *  every tab. Set true to bring them all back; nothing behind them was deleted. */
+const SHOW_EXTRAS: boolean = false;
 type DataTab = Exclude<CeoTab, "billing" | "approvals">;
 const OWN_TABS: CeoTab[] = ["billing", "approvals"];
 
@@ -668,13 +672,14 @@ function FinanceTab({ d, period, showOnAccount = false }: { d: FinanceData; peri
 
   return (
     <div className="space-y-4">
-      <Alerts alerts={d.alerts} to={rev} where="Reports ▸ Revenue" />
+      {SHOW_EXTRAS && <Alerts alerts={d.alerts} to={rev} where="Reports ▸ Revenue" />}
 
       {/* 16 Dec 2026 (user ask) — the tile row (Revenue · Received · Total Due · Ready to bill /
           Gross margin · target) is gone for every login: the same four figures are the cards of
           "How the year unfolded", each opening its invoices in a new tab. Ready to bill and the
           target moved into the invoice strip below. */}
       {/* 21 Nov 2026 — the period's invoices by stage, tied to the Invoices tabs. */}
+      {SHOW_EXTRAS && (
       <InvoiceStagesStrip s={d.invoice_stages} extra={<>
         <CrmLink to={drill("ready")}
           className={`inline-flex items-center gap-1.5 rounded-pill border bg-surface-1 px-2.5 py-1 text-xs hover:shadow-raised ${(ready?.amount ?? 0) > 0 ? "border-sky-300 text-sky-700 dark:border-sky-500/40 dark:text-sky-300" : "border-subtle text-secondary"}`}
@@ -699,6 +704,7 @@ function FinanceTab({ d, period, showOnAccount = false }: { d: FinanceData; peri
           </CrmLink>
         )}
       </>} />
+      )}
 
       {/* 0 · Money received but not on any invoice yet (5 Nov 2026) — not in Collected. */}
       {showOnAccount && <OnAccountPanel oa={d.on_account} collectedLink={drill("collected")} />}
@@ -734,7 +740,7 @@ function FinanceTab({ d, period, showOnAccount = false }: { d: FinanceData; peri
           )}
           onOpen={(row, s, _ticked, e) => openLink(monthBar(row, s === "revenue_inc" ? "billed" : "collected"), e)}
           openLabel={(row) => `Open the money received in ${row.label}`}
-          footer={<CashReconcile tot={cashTot} receivedBank={mo?.received_bank ?? null} periodWord={period.kind === "fy" ? "FY" : "period"} />} />
+          footer={SHOW_EXTRAS ? <CashReconcile tot={cashTot} receivedBank={mo?.received_bank ?? null} periodWord={period.kind === "fy" ? "FY" : "period"} /> : undefined} />
       ) : (
         <MoneyStoryChart rows={monthly} storageKey="crm.ceo.money" todayKey={thisMonthKey()}
           statLinks={{
@@ -750,7 +756,7 @@ function FinanceTab({ d, period, showOnAccount = false }: { d: FinanceData; peri
           onOpen={(row, s, ticked, e) => openBarLink(insightLink("billed", period, {
             ...scopeIds, fmonth: row.key, series: seriesParam(ticked), bar: s }), e)}
           openLabel={(row) => (row.future ? `Open the Billed page at ${row.label}` : `Open the invoices of ${row.label}`)}
-          footer={changed.length > 0 || onAccountNow > 0 || awaitingApproval > 0 ? (<div className="space-y-2">
+          footer={SHOW_EXTRAS && (changed.length > 0 || onAccountNow > 0 || awaitingApproval > 0) ? (<div className="space-y-2">
           {awaitingApproval > 0 && (
             <p className="rounded-control border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200">
               <span className="font-semibold">+ {inrCompact(awaitingApproval)} awaiting customer approval — not in Due.</span>{" "}
@@ -984,7 +990,7 @@ function CustomerTab({ d, period }: { d: CustomerData; period: CeoPeriod }) {
 
   return (
     <div className="space-y-4">
-      <Alerts alerts={d.alerts} to="customers" where="Customers" />
+      {SHOW_EXTRAS && <Alerts alerts={d.alerts} to="customers" where="Customers" />}
 
       {/* 16 Dec 2026 (user ask) — the tile row is gone; the cards of "How the year unfolded"
           open the invoices behind each figure in a new tab, counted like the Customer Ledger. */}
@@ -1026,6 +1032,7 @@ function CustomerTab({ d, period }: { d: CustomerData; period: CeoPeriod }) {
         emptyText="Nobody deployed in this window." />
 
       {/* 2 · The dials: dependence, collection, margin. */}
+      {SHOW_EXTRAS && (
       <div className="grid gap-4 lg:grid-cols-3">
         <Panel title="Concentration" hint="share of billing from the largest customer — lower is safer" action={<StateChip state={concState}>{pct(s.top1_share_pct, 0)}</StateChip>}>
           <Speedometer value={s.top1_share_pct ?? 0} max={100} marker={50} markerLabel="risk" state={concState} invert label="Top customer share" caption={s.top_customer ?? "—"} format={(v) => `${Math.round(v)}%`} />
@@ -1063,8 +1070,10 @@ function CustomerTab({ d, period }: { d: CustomerData; period: CeoPeriod }) {
           </Panel>
         )}
       </div>
+      )}
 
       {/* 3 · Four cuts of the customer book — bar charts with their own ticks. */}
+      {SHOW_EXTRAS && (
       <div className="grid gap-4 xl:grid-cols-2">
         <Panel title="Customer billing" hint={`billed · ${period.comparison_label} · collected${showCost ? " · cost · margin" : ""}`}
                action={s.concentration_risk ? <StateChip state="warn">Concentrated</StateChip> : undefined}>
@@ -1107,6 +1116,7 @@ function CustomerTab({ d, period }: { d: CustomerData; period: CeoPeriod }) {
           ) : <p className="text-sm text-muted">Nobody deployed and nothing open.</p>}
         </Panel>
       </div>
+      )}
 
       {/* 4 · The drill-down the CEO asked for: customer → project → person. */}
       <Panel title="Customer → project → person" hint={`click a row to drill down · revenue is issued Tax invoices by invoice date${showCost ? " · cost is CTC ÷ 12 × months deployed" : ""}`}
@@ -1223,7 +1233,7 @@ function SalesTab({ d, period }: { d: SalesData; period: CeoPeriod }) {
 
   return (
     <div className="space-y-4">
-      <Alerts alerts={d.alerts} to="opportunities" where="Opportunities" />
+      {SHOW_EXTRAS && <Alerts alerts={d.alerts} to="opportunities" where="Opportunities" />}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
         <Tile label="Positions brought in" value={num(k.pipeline_positions)} to={drill("positions", "brought_in")} foot={<Delta value={k.pipeline_positions_prev ? ((k.pipeline_positions - k.pipeline_positions_prev) / k.pipeline_positions_prev) * 100 : null} label={period.comparison_label} />} sub={`${num(k.opportunities)} opportunities`} />
@@ -1252,6 +1262,7 @@ function SalesTab({ d, period }: { d: SalesData; period: CeoPeriod }) {
         emptyText="No positions or onboardings in this window." />
 
       {/* 2 · The dials: Sales pace · Fulfilment pace · internal share. */}
+      {SHOW_EXTRAS && (
       <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
         <PaceCard title="Sales pace" pace={d.pace.sales} targetLabel="Positions target" unit="positions" periodLabel={period.label}
                   comparison={<span>{period.comparison_label} {num(k.pipeline_positions_prev)}</span>} />
@@ -1270,8 +1281,10 @@ function SalesTab({ d, period }: { d: SalesData; period: CeoPeriod }) {
           </div>
         </Panel>
       </div>
+      )}
 
       {/* 3 · Where the open headcount sits — four bar charts with their own ticks. */}
+      {SHOW_EXTRAS && (
       <div className="grid gap-4 xl:grid-cols-2">
         <Panel title="Positions by customer" hint="live positions · open vs joined · internal vs external · stale"
                action={d.customers.concentration_risk ? <StateChip state="warn">Concentrated</StateChip> : undefined}>
@@ -1306,6 +1319,7 @@ function SalesTab({ d, period }: { d: SalesData; period: CeoPeriod }) {
           ) : <p className="text-sm text-muted">Nobody is waiting at an interview, offer or joining stage right now.</p>}
         </Panel>
       </div>
+      )}
 
       {/* 4 · The position-by-position table. */}
       <Panel title="Positions" hint="every live position (plus, on 'All', those opened or closed in the period) · who joined and whether they were internal or external"
@@ -1592,7 +1606,7 @@ export function PeopleTab({ d, period, drill: canDrill = false }: { d: PeopleDat
 
   return (
     <div className="space-y-4">
-      <Alerts alerts={d.alerts} to="employees" where="Employees" />
+      {SHOW_EXTRAS && <Alerts alerts={d.alerts} to="employees" where="Employees" />}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
         <Tile label="Headcount" value={num(h.headcount)} to={go("headcount", "employees")} sub={`${num(h.opening_headcount)} at the start of the period`} foot={<Delta value={h.opening_headcount ? ((h.headcount - h.opening_headcount) / h.opening_headcount) * 100 : null} label="since start" />} />
@@ -1622,9 +1636,10 @@ export function PeopleTab({ d, period, drill: canDrill = false }: { d: PeopleDat
         emptyText="Nobody on the rolls in this window." />
 
       {/* 1b · Internal vs external placements (29 Sep 2026, HR ask). */}
-      {d.placements && <PlacementsPanels p={d.placements} period={period} canDrill={canDrill} />}
+      {SHOW_EXTRAS && d.placements && <PlacementsPanels p={d.placements} period={period} canDrill={canDrill} />}
 
       {/* 2 · The dials: utilisation · attrition · bench cost. */}
+      {SHOW_EXTRAS && (
       <div className="grid gap-4 lg:grid-cols-3">
         <Panel title="Utilisation" hint="deployed ÷ headcount today" action={<StateChip state={utilState}>{pct(h.utilisation_pct, 0)}</StateChip>}>
           <Speedometer value={h.utilisation_pct ?? 0} max={100} marker={85} markerLabel="goal" state={utilState} label="Utilisation" caption="deployed" format={(v) => `${Math.round(v)}%`} />
@@ -1648,8 +1663,10 @@ export function PeopleTab({ d, period, drill: canDrill = false }: { d: PeopleDat
           </div>
         </Panel>
       </div>
+      )}
 
       {/* 3 · Four cuts of the workforce — bar charts with their own ticks. */}
+      {SHOW_EXTRAS && (
       <div className="grid gap-4 xl:grid-cols-2">
         <Panel title="People cost by month" hint="CTC ÷ 12 of everyone on the rolls · split deployed vs bench">
           <FilteredBars data={costs} rowFilter rowLabel="Months" format={inrCompact} height={220} barLink={monthPeopleBar}
@@ -1695,6 +1712,7 @@ export function PeopleTab({ d, period, drill: canDrill = false }: { d: PeopleDat
           ) : <p className="text-sm text-muted">Nobody rolls off in the next 90 days.</p>}
         </Panel>
       </div>
+      )}
 
       {/* 4 · The names behind the numbers — one directory, a tab per list. */}
       <PeopleDirectory d={d} period={period} />

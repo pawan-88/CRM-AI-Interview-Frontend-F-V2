@@ -595,6 +595,9 @@ type Tone3 = "ok" | "warn" | "bad" | "none";
 const chipOf = (state: Tone3, text: string) => <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${STATE_CHIP[state]}`}>{text}</span>;
 
 /** PURE (exported for the test): the three dial figures of the Billing tab, from the tiles. */
+/** 18 Dec 2026 (user ask) — the three dials and the two bar-chart panels are off; true brings them back. */
+const SHOW_EXTRAS: boolean = false;
+
 export function trackerDials(t: TrackerSummaryData["tiles"]) {
   const pipeline = t.paid_amount + t.due_amount + t.with_customer_amount;
   const collectedPct = pipeline > 0 ? (t.paid_amount / pipeline) * 100 : null;
@@ -670,6 +673,7 @@ function TrackerSummary({ s, stage, flags, onStage, onOverdue, onTds, onBar }: {
         emptyText="Nothing billed for these filters." />
 
       {/* 2 · The dials: collected · overdue · waiting. */}
+      {SHOW_EXTRAS && (
       <div className="grid gap-4 lg:grid-cols-3">
         <Panel title="Collected" hint="paid ÷ (paid + payment due + with the customer)"
                action={chipOf(dial.collectedState, pct(dial.collectedPct, 0))}>
@@ -699,8 +703,10 @@ function TrackerSummary({ s, stage, flags, onStage, onOverdue, onTds, onBar }: {
           </div>
         </Panel>
       </div>
+      )}
 
       {/* 3 · Where the money is — two bar charts with their own ticks. */}
+      {SHOW_EXTRAS && (
       <div className="grid gap-4 xl:grid-cols-2">
         <Panel title="How late the open money is" hint="balance by days past the due date"
                action={t.overdue_amount > 0 ? chipOf("bad", `${inrCompact(t.overdue_amount)} overdue`) : chipOf("ok", "Nothing overdue")}>
@@ -719,6 +725,7 @@ function TrackerSummary({ s, stage, flags, onStage, onOverdue, onTds, onBar }: {
           ) : <p className="text-sm text-muted">No customers in these filters.</p>}
         </Panel>
       </div>
+      )}
     </div>
   );
 }
