@@ -27,9 +27,12 @@ export function serviceColumns(
   billing: BillingBreakdown | null | undefined,
   qtyLabel?: string | null,
   rateLabel?: string | null,
+  /** 24 Dec 2026: an export invoice always prints the SAC code (required on a tax invoice). */
+  forceSac = false,
 ): { key: ColKey; label: string; width: number }[] {
   const cols = billing?.columns || null;
   const fmt: InvoiceFormat = { sac: true, leave: true, per_day: true, ...(billing?.invoice_format || {}) };
+  if (forceSac) fmt.sac = true;
   const labels: Partial<Record<ColKey, string>> = { sno: "S.No", desc: "Description of Services", sac: "SAC Code" };
   if (cols) {
     Object.assign(labels, { cost: cols.cost, qty: cols.qty, leave: cols.leave, per_day: cols.per_day, amount: cols.amount });
@@ -73,8 +76,10 @@ export function InvoiceTable({
   qtyLabel,
   rateLabel,
   billing,
+  forceSac = false,
 }: {
   lines: InvoiceLine[];
+  forceSac?: boolean;
   defaultSac?: string | null;
   /** Server-resolved from the PE billing unit; hourly wording is only the
       fallback for payloads predating qty_label/rate_label. */
@@ -87,7 +92,7 @@ export function InvoiceTable({
   billing?: BillingBreakdown | null;
 }) {
   const rows = padLines(lines, 5);
-  const columns = serviceColumns(billing, qtyLabel, rateLabel);
+  const columns = serviceColumns(billing, qtyLabel, rateLabel, forceSac);
   const wide = !!billing?.columns;
 
   return (

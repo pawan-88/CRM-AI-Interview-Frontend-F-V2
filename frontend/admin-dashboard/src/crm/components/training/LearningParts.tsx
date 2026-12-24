@@ -8,7 +8,8 @@
  *  - `ModuleViewer`           — the files of one module (PDF, slides, video …) + test.
  *  - `TakeTestDialog`         — the multiple-choice test and its result.
  *  - `LearningProgressPanel`  — one employee's training for RMG / their manager.
- *  - `AssignTrainingDialog`   — give a course (or some modules) with a due date.
+ *  - `AssignTrainingDialog`   — give a course (or some modules) with a due date, in
+ *                               the order Admin / RMG set (21 Dec 2026, ModuleOrder.tsx).
  *  - `FileViewer`             — one training file, by kind.
  */
 import { useCallback, useEffect, useRef, useMemo, useState } from "react";
@@ -16,10 +17,11 @@ import {
   BookOpen, CheckCircle2, ChevronDown, ClipboardCheck, Clock, Download, FileText, GraduationCap, Image as ImageIcon,
   Lock, Music, PlayCircle, Presentation, RotateCcw, Send, Sheet, Trophy, Video, XCircle,
 } from "lucide-react";
-import { crmDelete, crmGet, crmPost } from "../../api";
+import { crmDelete, crmGet, crmPost, crmPut } from "../../api";
 import { DialogActions, DialogFailure, DialogHero, DialogSection } from "../dialogKit";
 import { ConfirmModal, ErrorBox, Modal, inputCls } from "../ui";
 import { FilePreviewPane } from "../FileUpload";
+import { ModuleOrderList, ReorderTrainingDialog, TraineePathPreview, sameOrder, type OrderItem } from "./ModuleOrder";
 import { fmtDateShort } from "../../../lib/datetime";
 
 type Toast = (m: string, k?: "ok" | "err") => void;
@@ -50,17 +52,24 @@ export type ProgressRow = {
   final_required?: boolean; final_waiting?: boolean;
   file_count: number; files_total?: number; files_done?: number; current_file?: string | null; tests?: number;
   label: string; files?: TrainingFile[];
+  /** Its place in the course's own order, and whether the trainee has begun it (21 Dec 2026). */
+  course_position?: number; started?: boolean;
   history?: { id: number; score: number; correct: number; total: number; passed: boolean; submitted_at: string; file_key?: string | null }[];
 };
 export type Assignment = {
   id: number; course_id: number; title: string; status: "Active" | "Completed" | "Cancelled";
   due_date: string | null; overdue: boolean; note: string | null; require_pass: boolean;
+  /** 0183 (24 Dec 2026): false = every module open at once (files inside still in order). */
+  in_order?: boolean;
   assigned_by_name: string | null; assigned_as: string; created_at: string | null; completed_at: string | null;
   modules: ProgressRow[]; done: number; total: number; percent: number; average_score: number | null;
   current: ProgressRow | null; files_done?: number; files_total?: number;
+  /** The modules are in an order set for this trainee, not the course's (21 Dec 2026). */
+  custom_order?: boolean;
 };
 export type CatalogueCourse = {
   id: number; title: string; description: string | null; source: string;
+  custom_order?: boolean; order_set_by_name?: string | null;
   modules: { id: number; position: number; title: string; has_test: boolean; file_count: number }[];
 };
 type Question = { id: string; q: string; options: string[] };
@@ -545,7 +554,8 @@ export function MyLearning({ toast }: { toast?: Toast }) {
             <BookOpen size={20} />
             <div className="min-w-0 flex-1">
               <h3 className="truncate text-base font-bold">{a.title}</h3>
-              <p className="text-xs text-white/85">{courseLine(a)}{a.assigned_by_name ? ` · given by ${a.assigned_by_name}` : ""}{a.due_date ? ` · due ${fmtDateShort(a.due_date)}` : ""}</p>
+              <p className="text-xs text-white/85">{courseLine(a)}{a.assigned_by_name ? ` · given by ${a.assigned_by_name}` : ""}{a.due_date ? ` · due ${fmtDateShort(a.due_date)}` : ""}{a.in_order === false ? " · modules in any order" : ""}</p>
+              {a.custom_order && <span className="mt-1 inline-block rounded-full bg-black/20 px-2 py-0.5 text-[11px] font-semibold">Order set for you</span>}
             </div>
             <div className="w-40">
               <div className="h-2 rounded-full bg-white/25"><div className="h-2 rounded-full bg-white" style={{ width: `${a.percent}%` }} /></div>
@@ -585,26 +595,53 @@ export function MyLearning({ toast }: { toast?: Toast }) {
 
 /* ------------------------------------------------------------------ give training */
 
-export function AssignTrainingDialog({ employeeName, catalogueUrl, postUrl, postBody, onClose, onDone, toast }: {
+export function AssignTrainingDialog({ employeeName, catalogueUrl, postUrl, postBody, canSetCourseOrder, onClose, onDone, toast }: {
   employeeName: string; catalogueUrl: string; postUrl: string; postBody?: Record<string, unknown>;
+  /** Admin / RMG may also save the order as the course's default (Bench ▸ Courses rule). */
+  canSetCourseOrder?: boolean;
   onClose: () => void; onDone: () => void; toast?: Toast;
 }) {
   const [courses, setCourses] = useState<CatalogueCourse[] | null>(null);
   const [courseId, setCourseId] = useState<number | null>(null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [order, setOrder] = useState<number[]>([]);
+  const [savingDefault, setSavingDefault] = useState(false);
   const [due, setDue] = useState("");
   const [note, setNote] = useState("");
   const [requirePass, setRequirePass] = useState(false);
+  const [inOrder, setInOrder] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
-  useEffect(() => {
+  const loadCourses = useCallback(() => {
     crmGet<CatalogueCourse[]>(catalogueUrl).then((r) => setCourses(r.data)).catch((e) => setErr((e as Error).message));
   }, [catalogueUrl]);
+  useEffect(() => { loadCourses(); }, [loadCourses]);
   const course = useMemo(() => courses?.find((c) => c.id === courseId) || null, [courses, courseId]);
+  const courseIds = useMemo(() => (course?.modules || []).map((m) => m.id), [course]);
   const choose = (id: number) => {
     setCourseId(id);
-    setPicked(new Set((courses?.find((c) => c.id === id)?.modules || []).map((m) => m.id)));
+    const ms = courses?.find((c) => c.id === id)?.modules || [];
+    setPicked(new Set(ms.map((m) => m.id)));
+    setOrder(ms.map((m) => m.id));
+  };
+  const items: OrderItem[] = useMemo(() => (course?.modules || []).map((m, k) => ({
+    id: m.id, title: m.title, coursePos: k + 1,
+    meta: `${m.file_count} file${m.file_count === 1 ? "" : "s"}`,
+    badge: m.has_test ? "Test ready" : "No test yet", badgeTone: m.has_test ? "ok" as const : "muted" as const,
+  })), [course]);
+  const custom = !!course && !sameOrder(order, courseIds);
+  const pickedInOrder = order.filter((i) => picked.has(i));
+  const titleOf = (id: number) => course?.modules.find((m) => m.id === id)?.title || "";
+  const saveDefault = async () => {
+    if (!course) return;
+    setSavingDefault(true); setErr("");
+    try {
+      const r = await crmPut(`/api/training-library/courses/${course.id}/order`, { ids: order });
+      toast?.(r.message || "Saved as the course order");
+      const list = (await crmGet<CatalogueCourse[]>(catalogueUrl)).data;
+      setCourses(list);
+    } catch (e) { setErr((e as Error).message); } finally { setSavingDefault(false); }
   };
   const toggle = (id: number) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -615,9 +652,9 @@ export function AssignTrainingDialog({ employeeName, catalogueUrl, postUrl, post
     if (!course) return;
     setBusy(true); setErr("");
     try {
-      const all = picked.size === course.modules.length;
-      const r = await crmPost(postUrl, { ...(postBody || {}), course_id: course.id, module_ids: all ? null : [...picked],
-        due_date: due || null, note: note || null, require_pass: requirePass });
+      const all = picked.size === course.modules.length && !custom;
+      const r = await crmPost(postUrl, { ...(postBody || {}), course_id: course.id, module_ids: all ? null : pickedInOrder,
+        due_date: due || null, note: note || null, require_pass: requirePass, in_order: inOrder });
       toast?.(r.message || "Training given");
       onDone(); onClose();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
@@ -626,10 +663,11 @@ export function AssignTrainingDialog({ employeeName, catalogueUrl, postUrl, post
   return (
     <Modal title="Give training" onClose={onClose} xl dirty={!!courseId}
       hero={<DialogHero tone="indigo" icon={GraduationCap} eyebrow="Give training" title={`Training for ${employeeName}`}
-        subtitle="Pick a course and its modules. Module 1 opens at once; each next module opens when the one before is finished."
-        flow={{ steps: ["Pick the course", "Module 1 opens", "Test after each", "Next opens"], current: 0 }} />}
+        subtitle="Pick a course, set the order they learn it in, then give it. They see exactly this order in My Workspace ▸ Training."
+        flow={{ steps: ["Pick the course", "Set the order", "Due date & note", "Give"], current: !course ? 0 : 1 }} />}
       footer={<DialogActions onCancel={onClose} busy={busy} tone="indigo" icon={Send} label={`Give ${picked.size || ""} module${picked.size === 1 ? "" : "s"}`.replace("  ", " ")}
-        disabled={!!missing} hint={missing || `${employeeName} is told and sees it in My Workspace ▸ Training`} onConfirm={() => void save()} />}>
+        disabled={!!missing} hint={missing || `${employeeName} is told and sees it in My Workspace ▸ Training${custom ? ", in this order" : ""}`} onConfirm={() => void save()} />}>
+      <div className={course ? "grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]" : ""}>
       <div className="space-y-4">
         <DialogFailure message={err} />
         <DialogSection n={1} title="Course" done={!!course}>
@@ -652,20 +690,24 @@ export function AssignTrainingDialog({ employeeName, catalogueUrl, postUrl, post
           </div>
         </DialogSection>
         {course && (
-          <DialogSection n={2} title="Modules" done={picked.size > 0}
-            action={<button type="button" className="text-xs font-semibold text-brand-600" onClick={() => setPicked(picked.size === course.modules.length ? new Set() : new Set(course.modules.map((m) => m.id)))}>{picked.size === course.modules.length ? "None" : "All"}</button>}>
-            <ul className="space-y-1.5">
-              {course.modules.map((m) => (
-                <li key={m.id}>
-                  <label className="flex items-center gap-2 rounded-control px-2 py-1.5 text-sm hover:bg-surface-2">
-                    <input type="checkbox" checked={picked.has(m.id)} onChange={() => toggle(m.id)} />
-                    <span className="w-6 text-xs font-bold text-muted">{m.position}</span>
-                    <span className="flex-1 text-primary">{m.title}</span>
-                    <span className={`${pill} ${m.has_test ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200" : "bg-surface-2 text-muted"}`}>{m.has_test ? "Test ready" : "No test yet"}</span>
-                  </label>
-                </li>
-              ))}
-            </ul>
+          <DialogSection n={2} title="Modules and their order" done={picked.size > 0}
+            hint="Drag the handle or use ↑ ↓. Untick a module to leave it out. Module 1 opens at once; each next one opens when the one before (and its test) is finished."
+            action={<span className="flex flex-wrap justify-end gap-2">
+              <button type="button" className="text-xs font-semibold text-brand-600" onClick={() => setPicked(picked.size === course.modules.length ? new Set() : new Set(course.modules.map((m) => m.id)))}>{picked.size === course.modules.length ? "None" : "All"}</button>
+              <button type="button" disabled={!custom} className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 disabled:opacity-40 dark:text-indigo-300" onClick={() => setOrder(courseIds)}><RotateCcw size={12} /> Course order</button>
+            </span>}>
+            {(custom || course.custom_order) && (
+              <p className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+                {custom && <span className={`${pill} bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200`}>Custom order for {employeeName.split(" ")[0]}</span>}
+                {course.custom_order && !custom && <span className="text-muted">The course order was set by hand{course.order_set_by_name ? ` by ${course.order_set_by_name}` : ""}.</span>}
+                {canSetCourseOrder && custom && (
+                  <button type="button" disabled={savingDefault} onClick={() => void saveDefault()} className="ml-auto rounded-full px-2.5 py-1 font-semibold text-indigo-700 ring-1 ring-indigo-300 hover:bg-indigo-50 disabled:opacity-50 dark:text-indigo-200 dark:ring-indigo-700 dark:hover:bg-indigo-950/40">
+                    {savingDefault ? "Saving…" : "Also save as the course order"}
+                  </button>
+                )}
+              </p>
+            )}
+            <ModuleOrderList items={items} order={order} onOrder={setOrder} picked={picked} onToggle={toggle} />
           </DialogSection>
         )}
         <DialogSection n={course ? 3 : 2} title="Due date and note" optional>
@@ -676,20 +718,59 @@ export function AssignTrainingDialog({ employeeName, catalogueUrl, postUrl, post
             ))}
           </div>
           <textarea className={`${inputCls} mt-2 !min-h-[70px]`} placeholder="Why this training, what to focus on (optional)" value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />
+          <ModuleOrderChoice inOrder={inOrder} onChange={setInOrder} />
           <label className="mt-2 flex items-center gap-2 text-sm text-secondary">
             <input type="checkbox" checked={requirePass} onChange={(e) => setRequirePass(e.target.checked)} />
-            Only a pass opens the next module <span className="text-xs text-muted">(off: pass or fail opens it)</span>
+            Only a pass opens the next {inOrder ? "file or module" : "file"} <span className="text-xs text-muted">(off: pass or fail opens it)</span>
           </label>
         </DialogSection>
+      </div>
+      {course && <aside className="lg:sticky lg:top-0 lg:self-start"><TraineePathPreview name={employeeName} course={course.title} titles={pickedInOrder.map(titleOf)} custom={custom} /></aside>}
       </div>
     </Modal>
   );
 }
 
+/** 24 Dec 2026 (0183) — the giver decides: modules one after another, or all open at once. */
+export function ModuleOrderChoice({ inOrder, onChange, disabled }: {
+  inOrder: boolean; onChange: (v: boolean) => void; disabled?: boolean;
+}) {
+  const opts: { v: boolean; title: string; sub: string }[] = [
+    { v: true, title: "One after another", sub: "Finish a module to open the next" },
+    { v: false, title: "All modules open", sub: "Take the modules in any order" },
+  ];
+  return (
+    <div className="mt-3" role="radiogroup" aria-label="How the modules open">
+      <div className="mb-1 text-xs font-semibold text-secondary">How the modules open</div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {opts.map((o) => {
+          const on = o.v === inOrder;
+          return (
+            <button key={String(o.v)} type="button" role="radio" aria-checked={on} disabled={disabled}
+              onClick={() => onChange(o.v)}
+              className={`flex items-start gap-2 rounded-card border p-2.5 text-left transition ${on
+                ? "border-indigo-500 bg-indigo-50 ring-1 ring-indigo-500 dark:bg-indigo-900/30"
+                : "border-subtle bg-surface-1 hover:bg-surface-2"}`}>
+              {o.v ? <Lock size={15} className="mt-0.5 text-indigo-600" /> : <BookOpen size={15} className="mt-0.5 text-indigo-600" />}
+              <span>
+                <span className="block text-sm font-semibold text-primary">{o.title}</span>
+                <span className="block text-xs text-muted">{o.sub}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-1 text-xs text-muted">Inside each module the files still open one by one, each after its test. You can change this later.</p>
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ RMG / manager view */
 
-export function LearningProgressPanel({ listUrl, catalogueUrl, assignUrl, assignBody, cancelUrl, employeeName, canAssign, toast }: {
+export function LearningProgressPanel({ listUrl, catalogueUrl, assignUrl, assignBody, cancelUrl, orderUrl, canSetCourseOrder, employeeName, canAssign, toast }: {
   listUrl: string; catalogueUrl: string; assignUrl: string; assignBody?: Record<string, unknown>;
+  /** (assignment id) → PUT url to change its module order; omit when this viewer may not. */
+  orderUrl?: (id: number) => string; canSetCourseOrder?: boolean;
   /** (assignment id) → DELETE url; omit when this viewer may not cancel. */
   cancelUrl?: (id: number) => string; employeeName: string; canAssign: boolean; toast?: Toast;
 }) {
@@ -697,12 +778,24 @@ export function LearningProgressPanel({ listUrl, catalogueUrl, assignUrl, assign
   const [err, setErr] = useState("");
   const [giving, setGiving] = useState(false);
   const [cancelling, setCancelling] = useState<Assignment | null>(null);
+  const [ordering, setOrdering] = useState<Assignment | null>(null);
   const [openRow, setOpenRow] = useState<number | null>(null);
+  const [switching, setSwitching] = useState<number | null>(null);
   const load = useCallback(async () => {
     setErr("");
     try { setRows((await crmGet<Assignment[]>(listUrl)).data); } catch (e) { setErr((e as Error).message); }
   }, [listUrl]);
   useEffect(() => { void load(); }, [load]);
+  /** Same right as changing the order: PUT the assignment itself (the order URL without "/order"). */
+  const setInOrder = async (a: Assignment, v: boolean) => {
+    if (!orderUrl || (a.in_order !== false) === v) return;
+    setSwitching(a.id);
+    try {
+      const r = await crmPut(orderUrl(a.id).replace(/\/order$/, ""), { in_order: v });
+      toast?.(r.message || (v ? "Modules now open one after another" : "Every module is open now"));
+      await load();
+    } catch (e) { toast?.((e as Error).message, "err"); } finally { setSwitching(null); }
+  };
 
   return (
     <section className="rounded-card border border-subtle bg-surface-1 p-4 shadow-raised">
@@ -761,16 +854,37 @@ export function LearningProgressPanel({ listUrl, catalogueUrl, assignUrl, assign
                   </tbody>
                 </table>
                 {a.note && <p className="mt-2 text-xs text-muted">Note: {a.note}</p>}
-                {cancelUrl && a.status === "Active" && (
-                  <button type="button" onClick={() => setCancelling(a)} className="mt-2 text-xs font-semibold text-rose-600">Cancel this training</button>
-                )}
+                {orderUrl && a.status === "Active" && a.modules.length > 1 ? (
+                  <ModuleOrderChoice inOrder={a.in_order !== false} disabled={switching === a.id} onChange={(v) => void setInOrder(a, v)} />
+                ) : a.in_order === false ? (
+                  <p className="mt-2 text-xs text-muted">All modules are open — any order.</p>
+                ) : null}
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  {a.custom_order && <span className={`${pill} bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200`}>Order set for {employeeName.split(" ")[0]}</span>}
+                  {orderUrl && a.status === "Active" && a.modules.length > 1 && (
+                    <button type="button" onClick={() => setOrdering(a)} className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">Change module order</button>
+                  )}
+                  {cancelUrl && a.status === "Active" && (
+                    <button type="button" onClick={() => setCancelling(a)} className="text-xs font-semibold text-rose-600">Cancel this training</button>
+                  )}
+                </div>
               </div>
             )}
           </li>
         ))}
       </ul>
       {giving && <AssignTrainingDialog employeeName={employeeName} catalogueUrl={catalogueUrl} postUrl={assignUrl} postBody={assignBody}
-        toast={toast} onClose={() => setGiving(false)} onDone={() => void load()} />}
+        canSetCourseOrder={canSetCourseOrder} toast={toast} onClose={() => setGiving(false)} onDone={() => void load()} />}
+      {ordering && orderUrl && (
+        <ReorderTrainingDialog title={ordering.title} employeeName={employeeName} url={orderUrl(ordering.id)} toast={toast}
+          items={ordering.modules.map((m) => ({
+            id: m.id, title: m.title, coursePos: m.course_position,
+            meta: `${m.files_total ?? m.file_count} file(s) · ${m.label}`,
+            locked: !!(m.started || m.status === "done" || m.opened_at || m.attempts),
+            lockedWhy: m.status === "done" ? "Finished — stays here" : "Already started — stays here",
+          }))}
+          onClose={() => setOrdering(null)} onDone={() => void load()} />
+      )}
       {cancelling && cancelUrl && (
         <ConfirmModal title="Cancel this training?" message={`${cancelling.title} leaves ${employeeName}'s Training tab. Their scores are kept.`}
           confirmLabel="Cancel training" danger onClose={() => setCancelling(null)}

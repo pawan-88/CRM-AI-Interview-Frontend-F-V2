@@ -41,6 +41,8 @@ const ProjectEmployeeDetailPage = lazyRetry(() => import("./pages/ProjectEmploye
 // team requests); the old pages/MyLeave stays embedded in the Timesheets hub.
 const MyLeavePage = lazyRetry(() => import("./pages/leave/MyLeaveDesk").then((m) => ({ default: m.MyLeaveDeskPage })));
 const LeaveDeskPage = lazyRetry(() => import("./pages/leave/LeaveDeskHr").then((m) => ({ default: m.LeaveDeskPage })));
+const TaskGroupsPage = lazyRetry(() => import("./pages/taskGroups/TaskGroups").then((m) => ({ default: m.TaskGroupsPage })));
+const TaskGroupPage = lazyRetry(() => import("./pages/taskGroups/TaskGroups").then((m) => ({ default: m.TaskGroupPage })));
 const MyMenteesPage = lazyRetry(() => import("./components/workspace/ReadinessMentor").then((m) => ({ default: m.MyMenteesPage })));
 const BranchPolicyPage = lazyRetry(() => import("./pages/BranchPolicy").then((m) => ({ default: m.BranchPolicyPage })));
 const LeaveApplicationsPage = lazyRetry(() => import("./pages/LeaveApplications").then((m) => ({ default: m.LeaveApplicationsPage })));
@@ -134,6 +136,8 @@ export const CRM_ROUTES: CrmRoute[] = [
   { pattern: "my-leave", element: MyLeavePage },
   { pattern: "leave-desk", element: LeaveDeskPage },
   { pattern: "my-mentees", element: MyMenteesPage },
+  { pattern: "task-groups", element: TaskGroupsPage },
+  { pattern: "task-groups/:id", element: TaskGroupPage },
   { pattern: "branch-policy/:id", element: BranchPolicyPage },
   { pattern: "leave-applications", element: LeaveApplicationsPage },
   { pattern: "holidays", element: HolidaysPage },

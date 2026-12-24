@@ -138,6 +138,9 @@ export const MANAGEABLE_TABS: ManageableTab[] = [
   { key: "crm:received-amounts", label: "Received Amount", group: "CRM", roles: ["Finance"] },
   { key: "crm:received-tds", label: "Received TDS", group: "CRM", roles: ["Finance"] },
   { key: "crm:expenses", label: "Expenses", group: "CRM", roles: ["Finance"] },
+  // Task groups (21 Dec 2026): everyone sees the groups they are in; this grant at
+  // Create lets a role make new groups (Team Leads, RMG, Sales Head by role already can).
+  { key: "crm:task-groups", label: "Task groups (create)", group: "CRM", roles: ["RMG", "Sales_Head"] },
   // Interview calendar — TA and RMG only (plus Admin/CEO via isSuperAdmin).
   // Sales roles are excluded on purpose; see nav.ts.
   { key: "crm:calendar", label: "Interview Calendar", group: "CRM", roles: ["RMG", "TA"] },

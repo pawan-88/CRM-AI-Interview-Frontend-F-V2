@@ -19,6 +19,8 @@ const CRM_FILTER_KEYS = [
   "project_id", "employee_id", "tab", "q", "pdf", "edit", "task", "focus", "einvoice", "copy",
   // page-state params (crm/lib/pageState.ts) — each belongs to one page only
   "sub", "status", "rtab", "phase", "opp_tab", "hub", "scope", "file", "name", "saved", "ftab", "receipt", "entry", "sec",
+  // Task groups (21 Dec 2026): the task / test spec a bell link opens.
+  "item", "spec",
   // CEO drill-down + Revenue report period params (27 Oct 2026) — always set by the link.
   "month", "period", "customer_id", "branch_id",
   // 7 Nov 2026 — "How the year unfolded" → Billed: the month clicked, the ticks, the bar.

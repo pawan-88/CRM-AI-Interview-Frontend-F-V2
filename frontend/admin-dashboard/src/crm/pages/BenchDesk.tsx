@@ -592,7 +592,8 @@ export function BenchPersonPage() {
       {sec === "training" && (
         <LearningProgressPanel listUrl={`/api/training-library/assignments?employee_id=${p.id}`} catalogueUrl="/api/training-library/catalogue"
           assignUrl="/api/training-library/assignments" assignBody={{ employee_id: p.id }} employeeName={p.name} canAssign={canEdit}
-          cancelUrl={canEdit ? (aid) => `/api/training-library/assignments/${aid}` : undefined} toast={toast} />
+          cancelUrl={canEdit ? (aid) => `/api/training-library/assignments/${aid}` : undefined}
+          orderUrl={canEdit ? (aid) => `/api/training-library/assignments/${aid}/order` : undefined} canSetCourseOrder={canEdit} toast={toast} />
       )}
 
       {sec === "resume" && (

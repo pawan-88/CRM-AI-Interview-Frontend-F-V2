@@ -14,6 +14,9 @@ export interface PartyDetails {
   country?: string | null;
   gstin?: string | null;
   pan?: string | null;
+  /** 24 Dec 2026 — a foreign buyer of an export invoice (VinFast): its own tax ID. */
+  tax_code?: string | null;
+  foreign?: boolean | null;
   phone?: string | null;
   email?: string | null;
 }

@@ -2,6 +2,7 @@
 import type { ComponentType } from "react";
 import {
   Armchair,
+  KanbanSquare,
   BadgeCheck,
   GraduationCap,
   Home as HomeIcon,
@@ -59,6 +60,8 @@ export const EMPLOYEE_NAV: CrmNavItem[] = [
   { path: "", label: "Home", icon: HomeIcon, roles: [], group: "My day" },
   { path: "my-work", label: "My work", icon: NotebookPen, roles: [], group: "My day" },
   { path: "my-leave", label: "Leave", icon: Palmtree, roles: [], group: "My day" },
+  // Task groups (21 Dec 2026) — the groups this person was added to.
+  { path: "task-groups", label: "Task groups", icon: KanbanSquare, roles: [], group: "My day" },
   { path: "my-reports", label: "Reports & tests", icon: TargetIcon, roles: [], group: "My growth" },
   { path: "my-learning", label: "Learning", icon: GraduationCap, roles: [], group: "My growth" },
   { path: "my-profile", label: "My profile", icon: UserRound, roles: [], group: "My career" },
@@ -77,6 +80,10 @@ export const EMPLOYEE_INTERVIEWER_ONLY = new Set(["my-interviews", "calendar"]);
 export const CRM_NAV: CrmNavItem[] = [
   { path: "", label: "Dashboard", icon: LayoutDashboard, roles: ["Admin", "Sales", "Sales_Head", "RMG", "TA", "HR", "Finance"] },
   { path: "customers", label: "Customers", icon: Building2, roles: ["Admin", "Sales", "Sales_Head", "TA"] },
+  // Task groups (21 Dec 2026) — team task management like IBM DOORS. Every login sees
+  // the groups it was ADDED to (CrmApp shows the entry to everyone).
+  { path: "task-groups", label: "Task groups", icon: KanbanSquare,
+    roles: ["Admin", "Sales", "Sales_Head", "RMG", "TA", "HR", "Finance"] },
   // Rate Card lives INSIDE each customer branch (Customers → Branches tab)
   // since Aug 2026 — no standalone sidebar page.
   { path: "opportunities", label: "Opportunities", icon: Target, roles: ["Admin", "Sales", "Sales_Head", "RMG", "TA"] },

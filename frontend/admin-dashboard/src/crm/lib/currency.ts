@@ -60,6 +60,27 @@ export function isZeroRated(slab: number | string | null | undefined): boolean {
   return Number(slab) === 0;
 }
 
+type BranchLike = { branch_name?: string | null; gstin?: string | null };
+
+/** 24 Dec 2026 — the server's `services.zero_rated.indian_buyer_reasons`: why a PO is a
+ *  supply inside India (billed in ₹, or the billing branch — else any branch — has an
+ *  Indian GSTIN). GST 0 % (export under LUT) is for a foreign customer only, unless the
+ *  person says it is a supply to an SEZ unit under LUT. Empty = looks foreign. */
+export function indianBuyerReasons(currency: string | null | undefined,
+                                   billingBranch: BranchLike | null | undefined,
+                                   branches: BranchLike[] = []): string[] {
+  const out: string[] = [];
+  if ((currency || "INR").toUpperCase() === "INR") out.push("it is billed in Indian Rupees (₹)");
+  const g = (b?: BranchLike | null) => (b?.gstin || "").trim().toUpperCase();
+  if (billingBranch && g(billingBranch)) {
+    out.push(`its billing branch ${billingBranch.branch_name || ""} has the Indian GSTIN ${g(billingBranch)}`);
+  } else if (!billingBranch) {
+    const any = branches.find((b) => g(b));
+    if (any) out.push(`its branch ${any.branch_name || ""} has the Indian GSTIN ${g(any)}`);
+  }
+  return out;
+}
+
 export type ShareRow = { employee_id: string; amount: string };
 
 /** Problems with a PO divided between employees — the server's rule. */

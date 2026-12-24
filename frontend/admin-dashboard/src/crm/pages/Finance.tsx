@@ -29,7 +29,8 @@ import {
 import { ContactPersonFormModal } from "../components/ContactPersonFormModal";
 import { SearchableSelect, type SearchableOption } from "../components/SearchableSelect";
 import {
-  CURRENCIES, autoShares, currencyOf, fmtMoney, isForeign, isZeroRated, sameShares, sharesProblem, symbolOf,
+  CURRENCIES, autoShares, currencyOf, fmtMoney, indianBuyerReasons, isForeign, isZeroRated, sameShares,
+  sharesProblem, symbolOf,
   type CurrencyCode, type ShareRow,
 } from "../lib/currency";
 import { fetchAllMaster } from "../lib/fetchAllMaster";
@@ -363,7 +364,9 @@ function InvoiceGstSection({ gst, currency = "INR", zeroRated = false, lut }: {
         {zeroRated ? (
           <div className="rounded-card border border-subtle bg-surface-1 px-4 py-3 shadow-sm">
             <div className="mb-2 text-xs font-bold uppercase tracking-wide text-muted">Export of services</div>
-            {exportRows({ currency, lutNumber: (lut as { number?: string } | null)?.number }).map((r) => (
+            {[...exportRows({ currency }),
+              ...((lut as { number?: string } | null)?.number
+                ? [{ label: "LUT ARN", value: String((lut as { number?: string }).number) }] : [])].map((r) => (
               <div key={r.label} className="flex items-center justify-between gap-3 py-1.5 text-sm text-primary">
                 <span className="text-muted">{r.label}</span>
                 <span className="font-semibold">{r.value}</span>
@@ -760,6 +763,8 @@ export function POFormModal({
   const [poType, setPoType] = useState("Regular PO");
   const [paymentTerms, setPaymentTerms] = useState("");
   const [taxSlabKey, setTaxSlabKey] = useState("");
+  // 24 Dec 2026: GST 0 % on an Indian customer's PO needs "supply to an SEZ unit under LUT".
+  const [sezSupply, setSezSupply] = useState(false);
   const [interState, setInterState] = useState(false);
   const [totalValue, setTotalValue] = useState("");
   // 4 Dec 2026 — ₹ or $ PO, and one PO divided between employees.
@@ -997,6 +1002,7 @@ export function POFormModal({
       else if (isEdit) payload.payment_terms = null;
       if (slabN !== null) payload.tax_slab = slabN;
       else if (isEdit) payload.tax_slab = null;
+      if (isZeroRated(taxSlabKey) && sezSupply) payload.sez_supply = true;
       const billingSnap = addrToSnapshot(billingAddr);
       const deliverySnap = addrToSnapshot(deliveryAddr);
       if (billingSnap) payload.billing_address = billingSnap;
@@ -1088,6 +1094,12 @@ export function POFormModal({
     if (idx === commercialStepIdx) {
       const e = sharesProblem(shares, totalN);
       if (e) { setErr(e); return false; }
+      const bb = branches.find((b) => String(b.id) === billingId);
+      if (isZeroRated(taxSlabKey) && !sezSupply && indianBuyerReasons(currency, bb, branches).length) {
+        setErr("GST 0 % (export under LUT) is only for a foreign customer billed in dollars — pick 18 %, "
+          + "or tick \"Supply to an SEZ unit under LUT\" if that is what it is.");
+        return false;
+      }
     }
     return true;
   };
@@ -1115,6 +1127,13 @@ export function POFormModal({
     }, 220);
     return () => window.clearTimeout(t);
   }, [stepIndex, loadingPo]);
+
+  // 5 Dec 2026 (24 Dec: kept ABOVE the early returns — a hook after them crashed Edit PO, React #310): amounts follow the PO value and the people picked until someone types one.
+  useEffect(() => {
+    if (!sharesAuto || !shares.length) return;
+    const next = autoShares(shares, totalN);
+    if (!sameShares(next, shares)) setShares(next);
+  }, [sharesAuto, shares, totalN]);
 
   if (loadingPo) {
     return (
@@ -1144,15 +1163,10 @@ export function POFormModal({
   const contactName = contacts.find((c) => String(c.id) === contactId)?.name;
   const showGstCalc = slabN !== null && totalN !== undefined;
   const zeroRated = isZeroRated(taxSlabKey);
+  const indianReasons = indianBuyerReasons(currency, billingBranch, branches);
   const sharesSum = shares.reduce((t, r) => t + (Number(r.amount) > 0 ? Number(r.amount) : 0), 0);
   const shareErr = sharesProblem(shares, totalN);
   const allocLocked = isEdit && hadExistingAlloc;
-  // 5 Dec 2026: amounts follow the PO value and the people picked until someone types one.
-  useEffect(() => {
-    if (!sharesAuto || !shares.length) return;
-    const next = autoShares(shares, totalN);
-    if (!sameShares(next, shares)) setShares(next);
-  }, [sharesAuto, shares, totalN]);
 
   // PO form redesign (8 Oct 2026): each step is grouped into labelled blocks
   // (`WizardGroup`), dates / terms / GST take one-tap picks, and the PO being
@@ -1492,13 +1506,27 @@ export function POFormModal({
                 ))}
               </div>
             </WizardField>
-            {zeroRated ? (
+            {zeroRated && indianReasons.length > 0 && (
+              <div className="rounded-card border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+                <div className="font-bold">GST 0 % is only for a foreign customer billed in dollars</div>
+                <div className="mt-0.5">This is an Indian customer: {indianReasons.join(" and ")}. Its invoices must carry GST.</div>
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <button type="button" className="rounded-full bg-rose-600 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-700"
+                    onClick={() => { setTaxSlabKey("18"); setSezSupply(false); }}>Use 18 %</button>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold">
+                    <input type="checkbox" checked={sezSupply} onChange={(e) => setSezSupply(e.target.checked)} />
+                    Supply to an SEZ unit under LUT (no GST)
+                  </label>
+                </div>
+              </div>
+            )}
+            {zeroRated && (indianReasons.length === 0 || sezSupply) ? (
               <div className="rounded-card border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
-                <div className="font-bold">No tax on this PO's invoices</div>
+                <div className="font-bold">No tax on this PO's invoices{sezSupply && indianReasons.length ? " · SEZ supply under LUT" : ""}</div>
                 <div className="mt-0.5">Each invoice prints "Supply meant for export of services under LUT without payment of IGST"
                   with the LUT number from Settings ▸ Invoice.</div>
               </div>
-            ) : (
+            ) : zeroRated ? null : (
               <WizardField label="Supply">
                 <div className="flex flex-wrap gap-1.5">
                   <button type="button" className={pickCls(!interState)} onClick={() => setInterState(false)}>Same state · CGST + SGST</button>

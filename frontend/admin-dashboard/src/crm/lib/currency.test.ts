@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoShares, fmtMoney, isZeroRated, rateProblem, sameShares, sharesProblem, splitEqually, toInr } from "./currency";
+import { autoShares, fmtMoney, indianBuyerReasons, isZeroRated, rateProblem, sameShares, sharesProblem, splitEqually, toInr } from "./currency";
 import { amountInWordsINR, formatINR, setSheetCurrency } from "../components/invoice/utils";
 
 describe("rupees and dollars", () => {
@@ -46,5 +46,17 @@ describe("rupees and dollars", () => {
     expect(amountInWordsINR(40000.5)).toBe("US Dollars Forty Thousand and Cents Fifty Only");
     setSheetCurrency("INR");
     expect(formatINR(100000)).toBe("INR 1,00,000.00");
+  });
+});
+
+describe("indianBuyerReasons (24 Dec 2026)", () => {
+  it("an Indian customer billed in rupees with a GSTIN is not an export", () => {
+    const r = indianBuyerReasons("INR", { branch_name: "Visteon - Bangalore", gstin: "29aaccv3261h2z7" });
+    expect(r).toHaveLength(2);
+    expect(r[1]).toContain("29AACCV3261H2Z7");
+  });
+  it("a foreign dollar customer with no GSTIN may be zero-rated", () => {
+    expect(indianBuyerReasons("USD", { branch_name: "VinFast HQ", gstin: "" })).toEqual([]);
+    expect(indianBuyerReasons("USD", null, [{ branch_name: "Pune", gstin: "27AAA" }])[0]).toContain("27AAA");
   });
 });

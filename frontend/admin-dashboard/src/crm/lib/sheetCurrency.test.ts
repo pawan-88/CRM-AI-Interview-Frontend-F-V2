@@ -20,6 +20,11 @@ describe("money on a dollar timesheet + the buyer's tax lines + working people o
       .toEqual({ ids: "GSTIN: 27AAACH1234A1Z5", state: "State: Maharashtra (27)" });
   });
 
+  it("prints a foreign buyer's Tax Code and country (24 Dec 2026, VinFast)", () => {
+    expect(partyTaxLines({ name: "VinFast", foreign: true, tax_code: "0202357718", country: "Vietnam" } as any))
+      .toEqual({ ids: "Tax Code: 0202357718", state: "Country: Vietnam" });
+  });
+
   it("offers only working employees for mapping", () => {
     const opts = toEmployeeOptions([
       { id: 1, first_name: "Manjeet", last_name: "Singh", is_active: true },

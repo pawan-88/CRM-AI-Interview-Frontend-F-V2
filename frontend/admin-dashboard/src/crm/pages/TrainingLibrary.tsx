@@ -18,6 +18,7 @@ import { crmDelete, crmGet, crmPost, crmPut, crmUpload } from "../api";
 import { DialogFailure, DialogHero, DialogSection } from "../components/dialogKit";
 import { ConfirmModal, ErrorBox, Modal, inputCls } from "../components/ui";
 import { FileViewer, type TrainingFile } from "../components/training/LearningParts";
+import { CourseOrderDialog } from "../components/training/ModuleOrder";
 import { fmtDateTime12 } from "../../lib/datetime";
 
 type Toast = (m: string, k?: "ok" | "err") => void;
@@ -41,6 +42,8 @@ type Course = {
   id: number; title: string; description: string | null; source: "onedrive" | "upload"; folder_path: string | null;
   active: boolean; last_synced_at: string | null; modules: ModuleRow[]; module_count: number; tests_approved: number;
   tests_to_approve?: number; file_count?: number; learners: number; module_tests_missing?: number;
+  /** The module order was set by hand (21 Dec 2026): a OneDrive sync keeps it. */
+  custom_order?: boolean; order_set_by_name?: string | null;
 };
 /** `src` = the file a module-test question comes from */
 type Q = { id?: string; q: string; options: string[]; correct: number; why?: string | null; src?: string | null; src_key?: string | null };
@@ -404,6 +407,7 @@ export function CourseLibraryView({ canEdit, toast }: { canEdit: boolean; toast:
   const [title, setTitle] = useState("");
   const [moduleTitle, setModuleTitle] = useState("");
   const [deleting, setDeleting] = useState<Course | null>(null);
+  const [ordering, setOrdering] = useState<Course | null>(null);
   const load = useCallback(async () => {
     setErr("");
     try {
@@ -455,6 +459,7 @@ export function CourseLibraryView({ canEdit, toast }: { canEdit: boolean; toast:
                 <span className="block truncate text-base font-bold text-primary">{c.title}</span>
                 <span className="text-xs text-muted">{c.source === "onedrive" ? `OneDrive · ${c.folder_path || ""}` : "Made in Orbit"} · {c.module_count} modules · {c.tests_approved} tests approved · {c.learners} learning now</span>
               </span>
+              {c.custom_order && <span className={`${pill} bg-indigo-100 text-indigo-800`} title={`Set by hand${c.order_set_by_name ? ` by ${c.order_set_by_name}` : ""} — a OneDrive sync keeps it`}>Custom module order</span>}
               {(c.tests_to_approve ?? 0) > 0 && <span className={`${pill} bg-amber-100 text-amber-800`}>{c.tests_to_approve} test(s) to approve</span>}
               {(c.module_tests_missing ?? 0) > 0 && <span className={`${pill} bg-indigo-100 text-indigo-800`} title="Modules with several files end with a module test — until it is approved, employees wait after the last file">{c.module_tests_missing} module test(s) not approved</span>}
               {(() => {
@@ -465,6 +470,12 @@ export function CourseLibraryView({ canEdit, toast }: { canEdit: boolean; toast:
             </button>
             {openCourse === c.id && (
               <div className="border-t border-subtle p-3">
+                {canEdit && c.modules.length > 1 && (
+                  <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+                    <span>{c.custom_order ? `Module order set by hand${c.order_set_by_name ? ` by ${c.order_set_by_name}` : ""}.` : c.source === "onedrive" ? "Modules follow the OneDrive folder numbers." : "Modules in the order they were added."}</span>
+                    <button type="button" onClick={() => setOrdering(c)} className={`${btn} ml-auto ring-1 ring-subtle text-secondary hover:bg-surface-2`}>Change module order</button>
+                  </div>
+                )}
                 <ol className="space-y-1.5">
                   {c.modules.map((m) => {
                     const t = moduleTestWords(m);
@@ -492,6 +503,11 @@ export function CourseLibraryView({ canEdit, toast }: { canEdit: boolean; toast:
           </li>
         ))}
       </ul>
+      {ordering && (
+        <CourseOrderDialog course={ordering} customOrder={!!ordering.custom_order} setBy={ordering.order_set_by_name} toast={toast}
+          items={ordering.modules.filter((m) => m.active !== false).map((m, k) => ({ id: m.id, title: m.title, coursePos: k + 1, meta: `${m.file_count} file(s)` }))}
+          onClose={() => setOrdering(null)} onDone={() => void load()} />
+      )}
       {mod != null && <ModuleDialog moduleId={mod} toast={toast} onClose={() => setMod(null)} onChanged={() => void load()} />}
       {deleting && (
         <ConfirmModal title={`Delete ${deleting.title}?`} message="The course, its modules, files and tests are removed." confirmLabel="Delete" danger

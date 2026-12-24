@@ -354,7 +354,8 @@ export function MyTeamPersonPage() {
       {sec === "training" && (
         <LearningProgressPanel listUrl={`/api/my-workspace/learning/team/${p.id}`} catalogueUrl="/api/my-workspace/learning/catalogue"
           assignUrl={`/api/my-workspace/learning/team/${p.id}`} employeeName={p.name} canAssign
-          cancelUrl={(aid) => `/api/my-workspace/learning/team/assignments/${aid}`} toast={toast} />
+          cancelUrl={(aid) => `/api/my-workspace/learning/team/assignments/${aid}`}
+          orderUrl={(aid) => `/api/my-workspace/learning/team/assignments/${aid}/order`} toast={toast} />
       )}
       {sec === "training" && <MyTraining hideEmpty base={`/api/my-workspace/team/${p.id}`} who={p.name} />}
       {sec === "resume" && (

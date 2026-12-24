@@ -13,6 +13,12 @@ const filled = (v: unknown) => {
  *  outside India (VinFast) has none of them, so a blank line is left out instead
  *  of printing "GSTIN: — · PAN: —" and "State: —". */
 export function partyTaxLines(party: PartyDetails): { ids: string; state: string } {
+  // 24 Dec 2026 — a foreign buyer (VinFast): its Tax Code and country, nothing Indian.
+  if (party.foreign || filled(party.tax_code)) {
+    const tc = filled(party.tax_code);
+    const country = filled(party.country);
+    return { ids: tc ? `Tax Code: ${tc}` : "", state: country ? `Country: ${country}` : "" };
+  }
   const gstin = filled(party.gstin);
   const pan = filled(party.pan);
   const ids = [gstin && `GSTIN: ${gstin}`, pan && `PAN: ${pan}`].filter(Boolean).join(" · ");

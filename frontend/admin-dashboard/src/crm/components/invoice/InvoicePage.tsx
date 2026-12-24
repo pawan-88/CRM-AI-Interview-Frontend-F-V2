@@ -61,12 +61,14 @@ export function TaxInvoiceDocument({
         <ShippingCard party={data.shipping} />
       </div>
       <InvoiceTable lines={data.lines} defaultSac={data.sac_code}
-        qtyLabel={data.qty_label} rateLabel={data.rate_label} billing={data.billing} />
+        qtyLabel={data.qty_label} rateLabel={data.rate_label} billing={data.billing}
+        forceSac={!!data.zero_rated} />
       <div className={styles.totalsRow}>
         {data.zero_rated ? (
-          <ExportSummary currency={data.currency} lutNumber={data.lut_number}
-            lutNote={data.lut_note || data.lut_line} exchangeRate={data.kind === "Proforma" ? null : data.exchange_rate}
-            grandTotalInr={data.kind === "Proforma" ? null : data.grand_total_inr}
+          // 24 Dec 2026 (VinFast scan): Tax treatment · Place of supply · Billing currency only;
+          // the LUT ARN is in the header and the LUT line under the amount in words.
+          <ExportSummary currency={data.currency}
+            country={data.buyer?.foreign ? data.buyer?.country : null}
             convertedFrom={data.converted_from} />
         ) : (
           <GSTSummary gst={data.gst} />
@@ -75,9 +77,13 @@ export function TaxInvoiceDocument({
       </div>
       <AmountWords grandTotal={data.gst.grand_total} taxAmount={data.gst.total_gst}
         currency={data.currency} zeroRated={!!data.zero_rated} />
+      {data.zero_rated && (data.lut_note || data.lut_line) ? (
+        <div className={styles.lutLine}>{data.lut_note || data.lut_line}</div>
+      ) : null}
       <div className={styles.bottomRow}>
         <BankDetailsBlock bank={data.bank} />
-        <Declaration seller={data.seller} share={data.share} hideQr={showBand} />
+        {/* 24 Dec 2026: no "scan to view" QR on an export (VinFast) invoice. */}
+        <Declaration seller={data.seller} share={data.share} hideQr={showBand || !!data.zero_rated} />
       </div>
       <InvoiceFooter seller={data.seller} />
     </div>

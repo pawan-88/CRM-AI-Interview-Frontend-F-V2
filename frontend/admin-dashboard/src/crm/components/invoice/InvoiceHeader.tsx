@@ -65,6 +65,14 @@ export function InvoiceHeader({ data }: { data: InvoiceData }) {
             <span className={styles.metaLabel}>PAN No.</span>
             <span className={styles.metaSep}>:</span>
             <span className={styles.value}>{displayOrDash(s.pan)}</span>
+            {/* 24 Dec 2026: an export (zero-rated) invoice prints its LUT ARN here, once. */}
+            {data.zero_rated && data.lut_number ? (
+              <>
+                <span className={styles.metaLabel}>LUT ARN</span>
+                <span className={styles.metaSep}>:</span>
+                <span className={styles.value}>{data.lut_number}</span>
+              </>
+            ) : null}
           </div>
         </div>
       </div>

@@ -16,7 +16,8 @@ const CURRENCY_NAMES: Record<string, string> = { USD: "US Dollar (USD)", INR: "I
  *  to. PURE — the rows of the "Export of services" panel. */
 export function exportRows(opts: {
   currency?: string | null;
-  lutNumber?: string | null;
+  /** The buyer's country (24 Dec 2026): "Outside India (Vietnam)". */
+  country?: string | null;
   exchangeRate?: number | null;
   grandTotalInr?: number | null;
   /** The rupee copy of a dollar invoice: what it was converted from. */
@@ -25,9 +26,9 @@ export function exportRows(opts: {
   const code = String(opts.currency || "INR").toUpperCase();
   const rows = [
     { label: "Tax treatment", value: "Zero-rated — no GST charged" },
-    { label: "Place of supply", value: "Outside India" },
+    { label: "Place of supply", value: opts.country ? `Outside India (${opts.country})` : "Outside India" },
   ];
-  if (opts.lutNumber) rows.push({ label: "LUT No.", value: opts.lutNumber });
+  // 24 Dec 2026: the LUT ARN prints once, in the header — not in this box.
   if (opts.convertedFrom) {
     const cf = opts.convertedFrom;
     const rate = Number(cf.rate).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
@@ -55,16 +56,16 @@ export function exportRows(opts: {
 }
 
 export function ExportSummary({
-  currency, lutNumber, lutNote, exchangeRate, grandTotalInr, convertedFrom,
+  currency, country, lutNote, exchangeRate, grandTotalInr, convertedFrom,
 }: {
   convertedFrom?: { currency: string; rate: number; grand_total: number } | null;
   currency?: string | null;
-  lutNumber?: string | null;
+  country?: string | null;
   lutNote?: string | null;
   exchangeRate?: number | null;
   grandTotalInr?: number | null;
 }) {
-  const rows = exportRows({ currency, lutNumber, exchangeRate, grandTotalInr, convertedFrom });
+  const rows = exportRows({ currency, country, exchangeRate, grandTotalInr, convertedFrom });
   return (
     <aside className={`${styles.gstSummary} ${styles.exportSummary}`}>
       <div className={styles.gstSummaryTitle}>Export of Services</div>

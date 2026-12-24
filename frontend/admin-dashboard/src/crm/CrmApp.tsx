@@ -3,7 +3,7 @@
  * sits inside glass), E2 notifications dropdown, E3 mobile nav drawer.
  * Desktop sidebar: expanded (~240px) or collapsed ICON RAIL (~64px)
  * (localStorage `crm.sidebar.collapsed`); mobile keeps the overlay drawer. */
-import React, { Suspense, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import React, { Suspense, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
@@ -470,8 +470,12 @@ export function NotificationsBell() {
       const focus = (link.match(/[?&]focus=(\d{1,10})(?:&|$)/) || [])[1];
       // Talent Pool saved-search alerts (17 Oct 2026): `saved` = the search id.
       const saved = (link.match(/[?&]saved=(\d{1,10})(?:&|$)/) || [])[1];
+      // Task groups (21 Dec 2026): `item` / `spec` = the task / test spec to open.
+      const item = (link.match(/[?&]item=(\d{1,10})(?:&|$)/) || [])[1];
+      const spec = (link.match(/[?&]spec=(\d{1,10})(?:&|$)/) || [])[1];
       const extra = [tab ? `tab=${tab}` : "", q ? `q=${encodeURIComponent(q)}` : "",
-        task ? `task=${task}` : "", focus ? `focus=${focus}` : "", saved ? `saved=${saved}` : ""].filter(Boolean);
+        task ? `task=${task}` : "", focus ? `focus=${focus}` : "", saved ? `saved=${saved}` : "",
+        item ? `item=${item}` : "", spec ? `spec=${spec}` : ""].filter(Boolean);
       if (extra.length) path += `?${extra.join("&")}`;
       crmNavigate(path);
       return;
@@ -661,6 +665,35 @@ const NAV_BADGE_CLS: Record<NavBadge["tone"], string> = {
   green: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200",
   amber: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200",
 };
+
+/**
+ * "Task groups" chip (21 Dec 2026): reviews waiting on me (purple → amber), else my open
+ * tasks; red when one of mine is blocked. Every login; re-read on a change / every 5 min.
+ */
+function useTaskGroupBadge(enabled: boolean): NavBadge | null {
+  const [badge, setBadge] = useState<NavBadge | null>(null);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let alive = true;
+    const read = async () => {
+      try {
+        const r = await crmGet<{ open_mine: number; review_mine: number; blocked_mine: number }>("/api/task-groups/summary");
+        const d = r.data;
+        const next: NavBadge | null = !d ? null
+          : d.review_mine ? { text: `${d.review_mine} review`, tone: "amber" }
+            : d.blocked_mine ? { text: `${d.open_mine}`, tone: "red" }
+              : d.open_mine ? { text: String(d.open_mine), tone: "green" } : null;
+        if (alive) setBadge(next);
+      } catch { if (alive) setBadge(null); }
+    };
+    void read();
+    const onChange = () => { void read(); };
+    window.addEventListener("crm:desk-changed", onChange);
+    const t = window.setInterval(() => { if (document.visibilityState === "visible") void read(); }, 300_000);
+    return () => { alive = false; window.removeEventListener("crm:desk-changed", onChange); window.clearInterval(t); };
+  }, [enabled]);
+  return badge;
+}
 
 /**
  * The employee sidebar's chips (11 Dec 2026): "Log today" on My work until today is
@@ -1048,7 +1081,10 @@ export default function CrmApp() {
 
   // Employee sidebar chips — called before any early return (hooks rule).
   const badgeEmployee = !!me && isEmployeeOnlyLogin(me);
-  const navBadges = useEmployeeBadges(badgeEmployee, badgeEmployee && crmTabVisibleFromMe(me!, "my-interviews", false, false));
+  const employeeBadges = useEmployeeBadges(badgeEmployee, badgeEmployee && crmTabVisibleFromMe(me!, "my-interviews", false, false));
+  const taskGroupBadge = useTaskGroupBadge(!!me);
+  const navBadges = useMemo(() => (taskGroupBadge ? { ...employeeBadges, "task-groups": taskGroupBadge } : employeeBadges),
+    [employeeBadges, taskGroupBadge]);
   const employeeCardLine = useEmployeeCardLine(badgeEmployee);
   // The employee frame (11 Dec 2026): the bell moves into the platform's top bar
   // (App renders an empty slot there); the CRM header bar is hidden on desktop.
@@ -1146,6 +1182,8 @@ export default function CrmApp() {
     // Company leave (11 Dec 2026): HR's Leave Desk follows the Leave Applications grant
     // (the server's gate); "My leave" is every staff login's own leave — never Admin / CEO.
     if (n.path === "leave-desk") return crmTabVisibleFromMe(me, "leave-applications", roleOk, false);
+    // Task groups (21 Dec 2026): every login sees the groups it was added to.
+    if (n.path === "task-groups") return true;
     if (n.path === "my-leave") return !isSuperAdmin(me.roles) && roleOk;
     // Expenses (4 Nov 2026): Finance + Admin / CEO by role — the server's gate.
     if (n.path === "expenses") {
