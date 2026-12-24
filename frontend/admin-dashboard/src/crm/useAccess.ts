@@ -11,11 +11,14 @@
  *   2. User HAS a template (visible_tabs != null) → the template ALONE decides,
  *      the role list is not consulted. Admin/CEO chose these grants on purpose.
  *   3. No template → role defaults (pass `rolePermitted` from useHasRole).
+ * On top (24 Dec 2026): this person's own exceptions — `access.hidden` always says no,
+ * `access.added` opens a tab the roles do not give (`accessRules.ts`).
  */
 import { useMemo } from "react";
 import type { Me } from "./CrmApp";
 import { useMe } from "./CrmApp";
 import { crmTabKey, isSuperAdmin, tabVisible } from "../lib/rbac";
+import { tabAdded, tabHidden } from "./accessRules";
 
 /** "hidden" (25 Aug 2026) is FIELD-only: it removes a field or a `tab:*`
  *  sub-tab from a templated user's view. Tab grants stay view/edit/create. */
@@ -37,6 +40,10 @@ export type EffectiveAccess = {
   /** Approval actions the template / custom role grants; null = role lists decide. */
   actions?: string[] | null;
   source?: string;
+  /** This person's own exceptions (24 Dec 2026) — see accessRules.ts. */
+  hidden?: string[];
+  added?: string[];
+  iv_decides?: boolean;
 };
 
 /** Approval action keys — mirror of `services/action_permissions.APPROVAL_ACTIONS`. */
@@ -84,14 +91,21 @@ function bareTabKey(pathOrKey: string): string {
 }
 
 function tabMode(access: EffectiveAccess | undefined, tabKey: string): AccessMode | null {
-  if (!access || access.full || access.visible_tabs == null) return null;
+  if (!access || access.full) return null;
   const bare = bareTabKey(tabKey);
+  // An unrestricted login carries only the tabs added for it alone.
+  if (access.visible_tabs == null && !tabAdded(access, bare)) return null;
   return access.tabs?.[bare] ?? access.tabs?.[`crm:${bare}`] ?? null;
 }
 
 /** Is this user restricted by a template/override (as opposed to role defaults)? */
 function isTemplated(access: EffectiveAccess | undefined, roles: string[]): boolean {
   return !!access && !access.full && access.visible_tabs != null && !isSuperAdmin(roles);
+}
+
+/** No configured role and no tab added for this person: role rules decide the tab. */
+function followsRoleOnly(access: EffectiveAccess | undefined, tab: string): boolean {
+  return access?.visible_tabs == null && !tabAdded(access, bareTabKey(tab));
 }
 
 /** Should a CRM nav item show for this user? */
@@ -103,6 +117,8 @@ export function crmTabVisibleFromMe(
 ): boolean {
   if (mandatory) return true;
   if (isSuperAdmin(me.roles) || me.access?.full) return rolePermitted;
+  if (tabHidden(me.access, path || "dashboard")) return false;
+  if (tabAdded(me.access, path || "dashboard")) return true;
   // Prefer mode map from /api/me.access (bare or crm: keys).
   if (me.access?.visible_tabs != null) {
     const bare = path || "dashboard";
@@ -129,7 +145,9 @@ export function canAct(
   rolePermitted: boolean,
 ): boolean {
   if (isSuperAdmin(roles) || access?.full) return true;
+  if (tabHidden(access, bareTabKey(tab))) return false;
   if (isTemplated(access, roles)) return modeSatisfies(tabMode(access, tab), mode);
+  if (tabAdded(access, bareTabKey(tab)) && modeSatisfies(tabMode(access, tab), mode)) return true;
   return rolePermitted;
 }
 
@@ -138,7 +156,8 @@ export function canEditTab(
   roles: string[],
   tab: string,
 ): boolean {
-  if (isSuperAdmin(roles) || access?.full || access?.visible_tabs == null) return true;
+  if (isSuperAdmin(roles) || access?.full) return true;
+  if (followsRoleOnly(access, tab)) return !tabHidden(access, bareTabKey(tab));
   return modeSatisfies(tabMode(access, tab), "edit");
 }
 
@@ -148,9 +167,10 @@ export function canViewField(
   tab: string,
   field: string,
 ): boolean {
-  if (isSuperAdmin(roles) || access?.full || access?.visible_tabs == null) return true;
+  if (isSuperAdmin(roles) || access?.full) return true;
   const bare = bareTabKey(tab);
   const fmode = access?.fields?.[bare]?.[field] ?? access?.fields?.[`crm:${bare}`]?.[field];
+  if (followsRoleOnly(access, tab)) return fmode !== "hidden" && !tabHidden(access, bare);
   // "hidden" (25 Aug 2026): a template can remove a sub-tab/field from view
   // entirely — the only field mode that answers false here.
   if (fmode) return fmode !== "hidden";
@@ -174,7 +194,7 @@ export function subTabChoice(
   sub: string,
 ): SubTabChoice {
   if (isSuperAdmin(roles) || access?.full) return "show";
-  if (!access || access.visible_tabs == null) return "default";
+  if (!access) return "default";
   const bare = bareTabKey(tab);
   const map = access.fields?.[bare] ?? access.fields?.[`crm:${bare}`] ?? {};
   const key = sub.startsWith("tab:") ? sub : `tab:${sub}`;
@@ -214,8 +234,9 @@ export function canEditField(
   tab: string,
   field: string,
 ): boolean {
-  if (isSuperAdmin(roles) || access?.full || access?.visible_tabs == null) return true;
+  if (isSuperAdmin(roles) || access?.full) return true;
   const bare = bareTabKey(tab);
+  if (followsRoleOnly(access, tab)) return !tabHidden(access, bare);
   const fmode = access?.fields?.[bare]?.[field] ?? access?.fields?.[`crm:${bare}`]?.[field];
   if (fmode) return fmode !== "hidden" && modeSatisfies(fmode, "edit");
   return modeSatisfies(tabMode(access, tab), "edit");
@@ -228,11 +249,11 @@ export function useCrmAccess(tabPath: string) {
     () => ({
       canEditTab: canEditTab(me.access, me.roles, tab),
       canCreateTab:
-        isSuperAdmin(me.roles) || me.access?.full || me.access?.visible_tabs == null
-          ? true
+        isSuperAdmin(me.roles) || me.access?.full || followsRoleOnly(me.access, tab)
+          ? !tabHidden(me.access, tab)
           : modeSatisfies(tabMode(me.access, tab), "create"),
       isReadOnly:
-        !!me.access?.visible_tabs &&
+        !followsRoleOnly(me.access, tab) &&
         !me.access?.full &&
         !isSuperAdmin(me.roles) &&
         tabMode(me.access, tab) === "view",

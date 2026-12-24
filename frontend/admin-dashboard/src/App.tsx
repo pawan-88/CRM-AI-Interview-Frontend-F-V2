@@ -24,6 +24,7 @@ import {
   tabVisible,
   type InterviewView,
 } from "./lib/rbac";
+import { ivTabOpen, tabHidden, type ExceptionAccess } from "./crm/accessRules";
 import type { CandidateReportReturnTarget } from "./pages/CandidateReportPage";
 
 const HrDashboard = lazyRetry(() => import("./pages/HrDashboard").then((m) => ({ default: m.HrDashboard })));
@@ -193,6 +194,7 @@ export default function App() {
   const [rolesLoaded, setRolesLoaded] = useState(false);
   // Per-user tab-access override (null = no override → full role-based access).
   const [tabAccess, setTabAccess] = useState<string[] | null>(null);
+  const [access, setAccess] = useState<ExceptionAccess>(null);
   // An Admin/CEO reset is waiting for the user's own password (7 Oct 2026): the
   // server refuses every CRM call but the change, so render ONLY that screen.
   const [mustChange, setMustChange] = useState<{ name: string } | null>(null);
@@ -230,6 +232,7 @@ export default function App() {
           if (!cancelled) setRoles(Array.isArray(r) ? r : []);
           const ta = (body?.data?.tab_access ?? body?.tab_access ?? null) as string[] | null;
           if (!cancelled) setTabAccess(Array.isArray(ta) ? ta : null);
+          if (!cancelled) setAccess(body?.data?.access ?? null);
           if (!cancelled) setScreener(isScreener(body));
           if (!cancelled) setEmployeeOnly(isEmployeeOnlyBody(body));
           if (!cancelled && body?.data?.must_change_password) {
@@ -271,6 +274,10 @@ export default function App() {
           JSON.stringify(prev) === JSON.stringify(r) ? prev : (Array.isArray(r) ? r : []));
         setTabAccess((prev) =>
           JSON.stringify(prev) === JSON.stringify(ta) ? prev : (Array.isArray(ta) ? ta : null));
+        setAccess((prev) => {
+          const a = (body?.data?.access ?? null) as ExceptionAccess;
+          return JSON.stringify(prev) === JSON.stringify(a) ? prev : a;
+        });
         setScreener(isScreener(body));
         setEmployeeOnly(isEmployeeOnlyBody(body));
       } catch {
@@ -301,10 +308,17 @@ export default function App() {
     ? tabAccess
     : null;
 
+  // 24 Dec 2026: the person's own exceptions come first (hidden / added), then the
+  // rule above — `accessRules.ivTabOpen`.
+  const ivOpen = (tab: InterviewView, v: View) => {
+    const roleOk = canAccessInterviewView(effRoles, v);
+    return ivTabOpen(access, ivTabKey(tab), roleOk, tabVisible(ivTabAccess, ivTabKey(tab), roleOk));
+  };
+
   // An employee-only login gets ONE platform tab: Reports = "My AI reports" (its own).
   const platformViews: View[] = employeeOnly ? ["candidates"] : rbacActive
     ? PLATFORM_NAV_ORDER.filter((v) =>
-        tabVisible(ivTabAccess, ivTabKey(v as InterviewView), canAccessInterviewView(effRoles, v)),
+        ivOpen(v as InterviewView, v),
       )
     : PLATFORM_NAV_ORDER;
   const canCrm = rbacActive ? hasCrmAccess(effRoles) : true;
@@ -331,17 +345,13 @@ export default function App() {
     // RMG / GM author the interview templates and their question banks (11 Oct
     // 2026 — HR does not); a GM's Interview Platform grant is view-only, so the
     // screener check admits it here, mirroring the server's template author gate.
-    if ((v === "templates" || v === "templateForm") && screener) return true;
+    if ((v === "templates" || v === "templateForm") && screener && !tabHidden(access, "iv:templates")) return true;
     const parentTab: View =
       v === "candidateReport" || v === "candidateInterviews" ? "candidates"
       : v === "upcomingInterviews" || v === "hrSetup" ? "dashboard"
       : v === "templateForm" ? "templates"
       : v;
-    return tabVisible(
-      ivTabAccess,
-      ivTabKey(parentTab as InterviewView),
-      canAccessInterviewView(effRoles, v),
-    );
+    return ivOpen(parentTab as InterviewView, v);
   };
 
   // "Create template" from the CRM Template Requests page asks for the CREATE
@@ -474,6 +484,7 @@ export default function App() {
         canCrm={canCrm}
         roles={effRoles}
         tabAccess={tabAccess}
+        access={access}
         rbacActive={rbacActive}
         navMotion={navMotion}
         employee={employeeOnly}

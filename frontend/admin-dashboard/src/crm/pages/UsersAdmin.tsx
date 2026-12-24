@@ -1,9 +1,9 @@
 /** Users administration (Admin/CEO): create login accounts (email + password),
  * assign CRM roles, activate/deactivate, and delete access. Users update their
  * own profile details from My Profile after first login. */
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { HERO_BTN, HERO_BTN_SOLID, PageHeader } from "../components/PageHeader";
-import { Lock, MailX, Plus, Send, Shield, ShieldCheck, UserCog, Crown, Briefcase, Users, Wallet } from "lucide-react";
+import { MailX, Plus, Send, Shield, ShieldCheck, UserCog, Crown, Briefcase, Users, Wallet } from "lucide-react";
 import { crmGet, crmPost, qs } from "../api";
 import type { Meta } from "../api";
 import { useHasRole, useMe } from "../CrmApp";
@@ -19,14 +19,6 @@ import { CONTROL } from "../components/controlTower";
 import { initials } from "../components/dialogKit";
 import { fmtDateTime12 } from "../../lib/datetime";
 import {
-  allManageableTabKeys,
-  manageableTabsForRoles,
-  MANAGEABLE_TABS,
-  TAB_FIELDS,
-  tabHasFields,
-  fieldAllowed,
-  type ManageableTab,
-  type TabGroup,
 } from "../../lib/rbac";
 import { DataTable } from "../components/DataTable";
 import type { Column } from "../components/DataTable";
@@ -158,7 +150,7 @@ type UserRow = {
   roles: string[];
   /** Admin/CEO-defined roles (Access Control ▸ Roles). */
   custom_roles?: string[];
-  tab_access?: string[] | null;
+  tab_exceptions?: { add: Record<string, string>; hide: string[]; legacy: boolean } | null;
   /** Last successful sign-in (ISO) — 7 Oct 2026. */
   last_login?: string | null;
   /** An Admin reset is waiting for the user's own password. */
@@ -785,239 +777,6 @@ function EditRolesModal({
   );
 }
 
-/* ----------------------------------------------------- edit tab access */
-
-function TabAccessModal({
-  user,
-  onClose,
-  onSaved,
-  notify,
-}: {
-  user: UserRow;
-  onClose: () => void;
-  onSaved: () => void;
-  notify: Notify;
-}) {
-  // Admin sees every tab; role defaults only pre-check the boxes.
-  const allTabs = MANAGEABLE_TABS;
-  const allTabKeys = useMemo(() => allManageableTabKeys(), []);
-  const rolePermittedKeys = useMemo(
-    () => manageableTabsForRoles(user.roles).map((t) => t.key),
-    [user.roles],
-  );
-  const mandatoryKeys = useMemo(
-    () => allTabs.filter((t) => t.mandatory).map((t) => t.key),
-    [allTabs],
-  );
-
-  const initial = useMemo(() => {
-    const base =
-      user.tab_access == null
-        ? rolePermittedKeys
-        : user.tab_access.filter((k) => allTabKeys.includes(k));
-    return Array.from(new Set([...base, ...mandatoryKeys]));
-  }, [user.tab_access, rolePermittedKeys, mandatoryKeys, allTabKeys]);
-
-  const [selected, setSelected] = useState<string[]>(initial);
-  const [saving, setSaving] = useState(false);
-  // Per-tab field access. A tab absent = all its fields allowed.
-  const [fieldAccess, setFieldAccess] = useState<Record<string, string[]>>({});
-  const [expanded, setExpanded] = useState<string | null>(null);
-
-  // Load the saved field_access for this user (GET returns tab_access + field_access).
-  useEffect(() => {
-    crmGet<{ field_access?: Record<string, string[]> | null }>(`/api/users/${user.id}/tab-access`)
-      .then((r) => { if (r.data?.field_access) setFieldAccess(r.data.field_access); })
-      .catch(() => {});
-  }, [user.id]);
-
-  const toggle = (key: string, on: boolean) => {
-    if (mandatoryKeys.includes(key)) return; // can't hide mandatory tabs
-    setSelected((cur) => (on ? Array.from(new Set([...cur, key])) : cur.filter((k) => k !== key)));
-  };
-
-  const toggleField = (tabKey: string, fieldKey: string, on: boolean) => {
-    setFieldAccess((prev) => {
-      const all = (TAB_FIELDS[tabKey] || []).map((f) => f.key);
-      const cur = prev[tabKey] ?? all; // absent = all allowed
-      const nextList = on ? Array.from(new Set([...cur, fieldKey])) : cur.filter((k) => k !== fieldKey);
-      const next = { ...prev };
-      if (nextList.length >= all.length) delete next[tabKey]; // full = no restriction
-      else next[tabKey] = nextList;
-      return next;
-    });
-  };
-
-  const groups: TabGroup[] = ["Interview Platform", "CRM"];
-  const byGroup = (g: TabGroup): ManageableTab[] => allTabs.filter((t) => t.group === g);
-
-  const sameAsRoleDefaults = (keys: string[]) => {
-    const withMandatory = Array.from(new Set([...keys, ...mandatoryKeys]));
-    if (withMandatory.length !== rolePermittedKeys.length) return false;
-    return rolePermittedKeys.every((k) => withMandatory.includes(k));
-  };
-
-  const submit = async () => {
-    setSaving(true);
-    try {
-      const withMandatory = Array.from(new Set([...selected, ...mandatoryKeys]));
-      const tabs = sameAsRoleDefaults(withMandatory) ? null : withMandatory;
-      // Only keep field restrictions for tabs the user can actually see.
-      const field_access: Record<string, string[]> = {};
-      Object.entries(fieldAccess).forEach(([k, v]) => {
-        if (withMandatory.includes(k) && v.length) field_access[k] = v;
-      });
-      const res = await crmPost(`/api/users/${user.id}/tab-access`, { tabs, field_access });
-      notify(res.message || "Tab access updated");
-      onSaved();
-      onClose();
-    } catch (err: any) {
-      notify(err?.message || "Failed to update tab access", "err");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Modal
-      title={<span className="sr-only">{`Edit Tab Access — ${user.username}`}</span>}
-      onClose={onClose}
-      scopeClassName="crm-wizard wiz-noise"
-      bodyClassName="!px-0 !py-0"
-    >
-      <WizFormShell
-        title={`Edit Tab Access — ${user.username}`}
-        subtitle="Choose which tabs and fields this user can see — a per-user override on top of their roles' permissions."
-        icon={<Lock size={20} aria-hidden />}
-      >
-      <p className="mb-3 text-sm text-muted">
-        Per-user override on top of their <b>roles' permissions</b> (override wins per tab/field).
-        Choose which tabs <b>{user.full_name || user.username}</b> can see. Unchecked tabs are hidden.
-      </p>
-      {user.roles.length === 0 && (
-        <p className="mb-3 text-xs text-amber-600 dark:text-amber-400">
-          This user has no CRM roles yet. You can still set tab access; assign roles so they can sign in.
-        </p>
-      )}
-      <div className="space-y-4 max-h-[56vh] overflow-y-auto pr-1">
-        {groups.map((g) => {
-          const items = byGroup(g);
-          if (!items.length) return null;
-          return (
-            <div key={g}>
-              <div className="mb-2 text-xs font-bold uppercase tracking-wider text-muted">{g}</div>
-              <div className="space-y-1.5">
-                {items.map((t) => {
-                  const isMandatory = t.mandatory;
-                  const checked = selected.includes(t.key) || isMandatory;
-                  const hasFields = tabHasFields(t.key);
-                  const isOpen = expanded === t.key;
-                  const restricted = !!fieldAccess[t.key]?.length;
-                  return (
-                    <div
-                      key={t.key}
-                      className={`rounded-card border transition-colors ${
-                        checked
-                          ? "border-sky-300 bg-sky-50/60 dark:border-sky-800/60 dark:bg-sky-950/30"
-                          : "border-subtle"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 px-3 py-2">
-                        <label
-                          className={`flex flex-1 items-center gap-2.5 text-sm font-semibold ${
-                            isMandatory ? "text-muted" : "text-primary"
-                          }`}
-                          title={isMandatory ? "Always available — cannot be hidden" : undefined}
-                        >
-                          <input
-                            type="checkbox"
-                            className="h-4 w-4 accent-sky-600"
-                            checked={checked}
-                            disabled={isMandatory}
-                            onChange={(e) => toggle(t.key, e.target.checked)}
-                          />
-                          {t.label}
-                          {restricted && checked && (
-                            <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
-                              some fields
-                            </span>
-                          )}
-                        </label>
-                        {checked && hasFields && (
-                          <button
-                            type="button"
-                            className="rounded-control px-2 py-0.5 text-xs font-semibold text-sky-600 hover:bg-sky-100/70 dark:text-sky-300 dark:hover:bg-sky-900/40"
-                            onClick={() => setExpanded(isOpen ? null : t.key)}
-                          >
-                            {isOpen ? "Hide fields" : "Fields"}
-                          </button>
-                        )}
-                      </div>
-                      {checked && hasFields && isOpen && (
-                        <div className="border-t border-subtle px-3 py-2">
-                          <p className="mb-1.5 text-xs text-muted">
-                            Uncheck a field to hide it from this user on this page.
-                          </p>
-                          <div className="flex flex-wrap gap-1.5">
-                            {(TAB_FIELDS[t.key] || []).map((f) => {
-                              const on = fieldAllowed(fieldAccess, t.key, f.key);
-                              return (
-                                <button
-                                  key={f.key}
-                                  type="button"
-                                  onClick={() => toggleField(t.key, f.key, !on)}
-                                  className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                                    on
-                                      ? "border-sky-300 bg-sky-100 text-sky-700 dark:border-sky-700 dark:bg-sky-900/50 dark:text-sky-200"
-                                      : "border-subtle bg-transparent text-muted line-through"
-                                  }`}
-                                >
-                                  {f.label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-[color:var(--wiz-border)] pt-5">
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className={btnSecondary}
-            onClick={() => setSelected(allTabKeys)}
-            disabled={saving}
-          >
-            Select all tabs
-          </button>
-          <button
-            type="button"
-            className={btnSecondary}
-            onClick={() => setSelected(rolePermittedKeys)}
-            disabled={saving}
-          >
-            Reset to role defaults
-          </button>
-        </div>
-        <div className="flex gap-2">
-          <button className={btnSecondary} onClick={onClose} disabled={saving}>Cancel</button>
-          <button className={btnPrimary} onClick={submit} disabled={saving}>
-            {saving ? "Saving…" : "Save tab access"}
-          </button>
-        </div>
-      </div>
-      </WizFormShell>
-    </Modal>
-  );
-}
-
 /* --------------------------------------------------------------- page */
 
 /** The old Access Templates page (merged into Roles, 27 Oct 2026): a saved
@@ -1054,7 +813,6 @@ export function UsersAdminPage() {
   const [roleFilter, setRoleFilter] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [rolesFor, setRolesFor] = useState<UserRow | null>(null);
-  const [tabAccessFor, setTabAccessFor] = useState<UserRow | null>(null);
   const [activateFor, setActivateFor] = useState<UserRow | null>(null);
   const [deactivateFor, setDeactivateFor] = useState<UserRow | null>(null);
   const [deleteFor, setDeleteFor] = useState<UserRow | null>(null);
@@ -1422,10 +1180,9 @@ export function UsersAdminPage() {
           emailPaused={pausedIds.has(managed.id)}
           refreshKey={auditKey}
           toast={(m, k) => { notify(m, k); void load(); }}
+          onAccessChanged={() => changed()}
           onClose={() => setManageId(null)}
           actions={{
-            editRoles: () => setRolesFor(managed),
-            tabExceptions: () => setTabAccessFor(managed),
             resetPassword: () => setResetFor(managed),
             togglePortal: () => void togglePortal(managed),
             toggleEmail: () => void toggleEmailPause(managed),
@@ -1438,7 +1195,6 @@ export function UsersAdminPage() {
       {showCreate && <CreateUserModal onClose={() => setShowCreate(false)} onSaved={() => changed()} notify={notify} />}
       {showInvite && <InviteUserModal onClose={() => setShowInvite(false)} onSaved={() => changed()} notify={notify} />}
       {rolesFor && <EditRolesModal user={rolesFor} onClose={() => setRolesFor(null)} onSaved={() => changed()} notify={notify} />}
-      {tabAccessFor && <TabAccessModal user={tabAccessFor} onClose={() => setTabAccessFor(null)} onSaved={() => changed()} notify={notify} />}
       {resetFor && <ResetPasswordModal user={resetFor} onClose={() => { setResetFor(null); changed(); }} notify={notify} />}
       {activateFor && (
         <ConfirmModal

@@ -6,6 +6,7 @@
  * one "Manage" button; this dialog groups the actions by what they change:
  *   Overview — who (identity, last sign-in, pending password change), access
  *              (roles, where the tabs come from, exceptions), security, account;
+ *   Roles & tabs — both on one page, in this window (24 Dec 2026, UserTabsPanel);
  *   History  — the access audit log for this person.
  * Destructive actions sit in their own "Account" card, never next to a routine one.
  * The page owns the dialogs each action opens (they already exist there).
@@ -23,6 +24,8 @@ import { CrmLink } from "../../router";
 import { DialogHero } from "../dialogKit";
 import { Modal, btnSecondary } from "../ui";
 import { AccessAuditLog } from "./AccessAuditLog";
+import { UserTabsPanel } from "./UserTabsPanel";
+import { exceptionWords } from "./userTabsModel";
 
 export type ManagedUser = {
   id: number;
@@ -32,15 +35,13 @@ export type ManagedUser = {
   is_active: boolean;
   roles: string[];
   custom_roles?: string[];
-  tab_access?: string[] | null;
+  tab_exceptions?: { add: Record<string, string>; hide: string[]; legacy: boolean } | null;
   last_login?: string | null;
   must_change_password?: boolean;
   has_employee?: boolean;
 };
 
 export type ManageActions = {
-  editRoles: () => void;
-  tabExceptions: () => void;
   resetPassword: () => void;
   togglePortal: () => void;
   toggleEmail: () => void;
@@ -211,7 +212,7 @@ function EmployeeLinkCard({ userId, onChanged }: { userId: number; onChanged: (m
   );
 }
 
-export function UserManageModal({ user, accessLabel, isSelf, emailPaused, actions, onClose, refreshKey = 0, toast }: {
+export function UserManageModal({ user, accessLabel, isSelf, emailPaused, actions, onClose, refreshKey = 0, toast, onAccessChanged }: {
   user: ManagedUser;
   /** "the permissions of Sales + GM" / "no role yet". */
   accessLabel: string;
@@ -221,14 +222,17 @@ export function UserManageModal({ user, accessLabel, isSelf, emailPaused, action
   onClose: () => void;
   refreshKey?: number;
   toast?: (m: string, k?: "ok" | "err") => void;
+  /** Roles or tabs were saved here — the page re-reads its list. */
+  onAccessChanged?: () => void;
 }) {
-  const [tab, setTab] = useState<"overview" | "history">("overview");
+  const [tab, setTab] = useState<"overview" | "access" | "history">("overview");
+  const [unsaved, setUnsaved] = useState(false);
   const name = user.full_name || user.username;
   const allRoles = [...(user.custom_roles || []), ...user.roles.map((r) => r.replace(/_/g, " "))];
-  const exceptions = user.tab_access?.length || 0;
+  const exceptions = exceptionWords(user.tab_exceptions);
 
   return (
-    <Modal title={`Manage ${name}`} xl onClose={onClose}
+    <Modal title={`Manage ${name}`} xl onClose={onClose} dirty={unsaved}
       hero={<DialogHero tone="slate" icon={UserCog} eyebrow="Access Control · manage user" title={name}
         subtitle={user.email}
         chips={<>
@@ -241,8 +245,10 @@ export function UserManageModal({ user, accessLabel, isSelf, emailPaused, action
           {isSelf && <span className="rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold ring-1 ring-white/20">This is you</span>}
         </>} />}>
       <div role="tablist" aria-label="Manage user" className="mb-4 inline-flex rounded-lg border border-subtle bg-surface-2 p-1">
-        {([["overview", "Overview", LayoutGrid], ["history", "History", History]] as const).map(([k, label, Icon]) => (
-          <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+        {([["overview", "Overview", LayoutGrid], ["access", "Roles & tabs", SlidersHorizontal], ["history", "History", History]] as const).map(([k, label, Icon]) => (
+          <button key={k} type="button" role="tab" aria-selected={tab === k} disabled={unsaved && tab === "access" && k !== "access"}
+            title={unsaved && tab === "access" && k !== "access" ? "Save or undo the tab changes first" : undefined}
+            onClick={() => setTab(k)}
             className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === k ? "bg-surface-1 text-primary shadow-raised" : "text-muted hover:text-primary"}`}>
             <Icon size={13} aria-hidden /> {label}
           </button>
@@ -251,6 +257,9 @@ export function UserManageModal({ user, accessLabel, isSelf, emailPaused, action
 
       {tab === "history" ? (
         <AccessAuditLog userId={user.id} compact refreshKey={refreshKey} />
+      ) : tab === "access" ? (
+        <UserTabsPanel userId={user.id} name={name} onDirty={setUnsaved} toast={(m, k) => toast?.(m, k)}
+          onSaved={() => onAccessChanged?.()} />
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           <Card icon={UserCog} title="Who" hint="Identity and sign-in">
@@ -274,11 +283,10 @@ export function UserManageModal({ user, accessLabel, isSelf, emailPaused, action
             </div>
             <p className="mb-3 text-xs text-secondary">
               Tabs come from <b className="text-primary">{accessLabel}</b>
-              {exceptions ? <> · <b className="text-primary">{exceptions}</b> tab exception{exceptions === 1 ? "" : "s"}</> : null}.
+              {exceptions ? <> · tabs for them only: <b className="text-primary">{exceptions}</b></> : null}.
             </p>
             <div className="grid gap-2">
-              <Action icon={ShieldCheck} label="Edit roles" hint="Built-in and custom roles" onClick={actions.editRoles} />
-              <Action icon={SlidersHorizontal} label="Tab exceptions" hint="Extra or fewer tabs for this person only" onClick={actions.tabExceptions} />
+              <Action icon={SlidersHorizontal} label="Roles & tabs" hint="Change their roles, and hide or add tabs for this person only" onClick={() => setTab("access")} />
             </div>
           </Card>
 

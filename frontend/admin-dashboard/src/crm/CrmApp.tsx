@@ -16,13 +16,14 @@ import { PageErrorBoundary } from "../components/PageErrorBoundary";
 import { crmGet, crmPost, CrmApiError } from "./api";
 import { CrmLink, CrmRouter, crmNavigate, isPushNavigation, readCrmPath } from "./routerHooks";
 import { CRM_ROUTES } from "./routes";
-import { CRM_NAV, EMPLOYEE_INTERVIEWER_ONLY, EMPLOYEE_NAV, type CrmNavItem } from "./nav";
+import { ADDED_ONLY_NAV, CRM_NAV, EMPLOYEE_INTERVIEWER_ONLY, EMPLOYEE_NAV, type CrmNavItem } from "./nav";
 import { ErrorBox, Spinner } from "./components/ui";
 import { MOTION_DUR, MOTION_EASE_OUT } from "./components/motion3d";
 import { SidebarUserBlock } from "./components/SidebarUserBlock";
 import { isSuperAdmin } from "../lib/rbac";
 import { performAdminLogout } from "../lib/adminLogout";
 import { canApprove, crmTabVisibleFromMe, type EffectiveAccess } from "./useAccess";
+import { navException, pageHidden, tabAdded } from "./accessRules";
 import { fmtDateTime12 } from "../lib/datetime";
 
 export { CRM_NAV } from "./nav";
@@ -1135,11 +1136,15 @@ export default function CrmApp() {
   // An employee-only login gets ONE fixed sidebar (27 Nov 2026) — see nav.EMPLOYEE_NAV.
   const employeeOnly = isEmployeeOnlyLogin(me);
   const takesInterviews = employeeOnly && crmTabVisibleFromMe(me, "my-interviews", false, false);
-  const visible = employeeOnly
-    ? EMPLOYEE_NAV.filter((n) => (takesInterviews || !EMPLOYEE_INTERVIEWER_ONLY.has(n.path))
+  // This person's own tab exceptions (Users ▸ Manage ▸ Roles & tabs) come first,
+  // whatever the rule below says: hidden = gone, added = shown (24 Dec 2026).
+  const listed = employeeOnly
+    ? EMPLOYEE_NAV.filter((n) => navException(me.access, n.path) !== false && (takesInterviews || !EMPLOYEE_INTERVIEWER_ONLY.has(n.path))
       && (n.path !== "my-team" || !!me.manages_people)
       && (n.path !== "my-mentees" || !!navBadges["my-mentees"]))
     : NAV.filter((n) => {
+    const own = isSuperAdmin(me.roles) ? null : navException(me.access, n.path);
+    if (own !== null) return own;
     const roleOk = isSuperAdmin(me.roles) || n.roles.some((r) => me.roles.includes(r));
     const mandatory = n.path === "";
     if (hasCustomersAccess && HUB_COVERED.has(n.path)) return false;
@@ -1205,6 +1210,12 @@ export default function CrmApp() {
     }
     return crmTabVisibleFromMe(me, n.path, roleOk, mandatory);
   });
+
+  // A tab added for this person that has no menu entry of its own for them (an extra
+  // page of an employee login; Payroll, which usually lives inside Timesheets).
+  const shownPaths = new Set(listed.map((n) => n.path));
+  const visible: CrmNavItem[] = [...listed, ...[...(employeeOnly ? NAV : []), ...ADDED_ONLY_NAV]
+    .filter((n) => tabAdded(me.access, n.path) && !shownPaths.has(n.path))];
 
   // A login whose ONLY page is My Interviews (the Interviewer custom role:
   // no built-in role, one granted tab) opens on it — the Dashboard would be
@@ -1399,7 +1410,9 @@ export default function CrmApp() {
                 animate={{ opacity: 1, y: 0 }}
                 transition={reduce ? { duration: MOTION_DUR.base } : { duration: MOTION_DUR.slow, ease: MOTION_EASE_OUT }}
               >
-                <CrmRouter routes={CRM_ROUTES} fallback={<ErrorBox error={`Page not found: ${path}`} />} />
+                {!isSuperAdmin(me.roles) && pageHidden(me.access, path)
+                  ? <ErrorBox error="This page is switched off for your login. Ask an Admin to turn it on in Access Control ▸ Users ▸ Manage ▸ Roles & tabs." />
+                  : <CrmRouter routes={CRM_ROUTES} fallback={<ErrorBox error={`Page not found: ${path}`} />} />}
               </motion.div>
             </Suspense>
             </PageErrorBoundary>

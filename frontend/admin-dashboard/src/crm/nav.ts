@@ -157,3 +157,14 @@ export const CRM_NAV: CrmNavItem[] = [
   { path: "users", label: "Access Control", icon: UserCog, roles: ["Admin", "CEO"] },
   { path: "settings", label: "Settings", icon: SettingsIcon, roles: ["Admin", "CEO"] },
 ];
+
+/** Pages that normally open inside another page (Projects, Reports), so they have no menu
+ *  entry. When Admin adds one to a single login it must show, so it gets one (24 Dec 2026). */
+export const ADDED_ONLY_NAV: CrmNavItem[] = [
+  { path: "timesheets", label: "Timesheets", icon: Clock, roles: [] },
+  { path: "leave-applications", label: "Leave Applications", icon: CalendarOff, roles: [] },
+  { path: "payroll", label: "Payroll", icon: Wallet, roles: [] },
+  { path: "finance-reports", label: "Finance Reports", icon: FileSpreadsheet, roles: [] },
+  { path: "tds", label: "TDS", icon: Percent, roles: [] },
+  { path: "activity-log", label: "Activity Log", icon: History, roles: [] },
+];

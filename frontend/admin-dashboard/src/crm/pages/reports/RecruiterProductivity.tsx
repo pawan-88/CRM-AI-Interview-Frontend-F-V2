@@ -20,7 +20,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, ArrowDown, ArrowUp, BarChart3, CalendarRange, ChevronsUpDown, Crown, Download, Filter, Info, Lightbulb, Search,
-  Sparkles, Table2, Trophy, TrendingUp, UserRound, Users, X,
+  Sparkles, Table2, Target, Trophy, TrendingUp, UserRound, Users, X,
 } from "lucide-react";
 
 import { authFetch } from "../../../api/client";
@@ -29,6 +29,9 @@ import { toDateKey } from "../../lib/calendarDates";
 import { usePageTab } from "../../lib/pageState";
 import { CONTROL } from "../../components/controlTower";
 import { ErrorBox, useToast } from "../../components/ui";
+import { useHasRole } from "../../CrmApp";
+import { useCanApprove } from "../../useAccess";
+import { TaTargets } from "./TaTargets";
 
 export type ProductivityRow = {
   user_id: number;
@@ -196,7 +199,7 @@ const show = (k: string, v: number) => (k === "per_day_avg" ? v.toFixed(2) : num
 const pctText = (p: number | null) => (p == null ? "—" : `${p}%`);
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "?";
 
-type ViewKey = "graph" | "table";
+type ViewKey = "graph" | "table" | "targets";
 
 /* ------------------------------------------------------------------ look
  * 18 Dec 2026 (later) — redesigned for RMG / GM: one gradient header that carries
@@ -275,7 +278,11 @@ function Card({ icon: Icon, accent, title, hint, action, children, className = "
 
 export function RecruiterProductivity() {
   const [toast, showToast] = useToast();
-  const [view, setView] = usePageTab<ViewKey>("sub", "graph", ["graph", "table"]);
+  const [view, setView] = usePageTab<ViewKey>("sub", "graph", ["graph", "table", "targets"]);
+  // Targets (24 Dec 2026): RMG / GM / Admin / CEO see the team, a TA their own row — the server's rule.
+  const inTeam = useHasRole("RMG", "TA");
+  const screens = useCanApprove("profile.rmg_screening");
+  const onTargets = view === "targets" && (inTeam || screens);
   const [preset, setPreset] = useState<Preset | null>("month");
   const [range, setRange] = useState(() => presetRange("month"));
   const [rows, setRows] = useState<ProductivityRow[]>([]);
@@ -389,28 +396,29 @@ export function RecruiterProductivity() {
             <TrendingUp size={24} aria-hidden />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="text-xl font-extrabold tracking-tight sm:text-2xl">{focus ? focus.name : "Recruiter productivity"}</h2>
+            <h2 className="text-xl font-extrabold tracking-tight sm:text-2xl">{onTargets ? "Recruiter targets" : focus ? focus.name : "Recruiter productivity"}</h2>
             <p className="text-sm" style={{ color: "#e0e7ff" }}>
-              {focus ? "One recruiter · " : ""}{windowLabel || "Loading…"}{meta && !meta.window.explicit_from && " · from the first recorded activity"}
+              {onTargets ? "Target against actual, by day, week, month, quarter or year" : <>{focus ? "One recruiter · " : ""}{windowLabel || "Loading…"}{meta && !meta.window.explicit_from && " · from the first recorded activity"}</>}
             </p>
           </div>
           <div className="inline-flex rounded-full p-1" style={{ background: GLASS, boxShadow: `inset 0 0 0 1px ${GLASS_LINE}` }} role="tablist" aria-label="View">
-            {([["graph", "Graph view", BarChart3], ["table", "Table view", Table2]] as const).map(([k, l, Icon]) => (
-              <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)}
+            {([["graph", "Graph view", BarChart3], ["table", "Table view", Table2],
+              ...(inTeam || screens ? [["targets", "Targets", Target] as const] : [])] as const).map(([k, l, Icon]) => (
+              <button key={k} type="button" role="tab" aria-selected={k === "targets" ? onTargets : view === k} onClick={() => setView(k)}
                 className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold transition-colors"
                 style={view === k ? { background: "#fff", color: "#3730a3" } : { color: "#fff" }}>
                 <Icon size={15} aria-hidden /> {l}
               </button>
             ))}
           </div>
-          <button type="button" onClick={exportCsv} disabled={exporting || loading}
+          {!onTargets && <button type="button" onClick={exportCsv} disabled={exporting || loading}
             className="inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm font-bold transition-opacity disabled:opacity-60"
             style={{ background: GLASS, boxShadow: `inset 0 0 0 1px ${GLASS_LINE}`, color: "#fff" }}>
             <Download size={15} aria-hidden /> {exporting ? "Exporting…" : "Export CSV"}
-          </button>
+          </button>}
         </div>
 
-        <div className="relative mt-4 flex flex-wrap items-center gap-2">
+        {!onTargets && <><div className="relative mt-4 flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider" style={{ color: "#c7d2fe" }}>
             <CalendarRange className="h-3.5 w-3.5" aria-hidden /> Period
           </span>
@@ -477,10 +485,10 @@ export function RecruiterProductivity() {
             </button>
           )}
           <span className="ml-auto hidden sm:inline" style={{ color: "#c7d2fe" }}>Click a number to compare recruiters on it</span>
-        </div>
+        </div></>}
       </section>
 
-      {error ? (
+      {onTargets ? <TaTargets notify={showToast} /> : error ? (
         <ErrorBox error={error} onRetry={() => setTick((t) => t + 1)} />
       ) : loading ? (
         <div className="grid gap-5 xl:grid-cols-2" aria-busy="true" aria-label="Loading">

@@ -26,6 +26,7 @@ import { ThemePicker } from "../../theme/ThemePicker";
 import { CRM_NAV, EMPLOYEE_NAV } from "../../crm/nav";
 import { crmNavigate } from "../../crm/routerHooks";
 import { crmTabKey, isSuperAdmin, tabVisible } from "../../lib/rbac";
+import { navException, type ExceptionAccess } from "../../crm/accessRules";
 import { useTheme } from "../../theme/ThemeProvider";
 
 const focusRing = "focus-visible:outline-none focus-visible:shadow-focus-ring";
@@ -61,6 +62,7 @@ export function PlatformTopBar({
   canCrm,
   roles,
   tabAccess,
+  access,
   rbacActive,
   navMotion,
   employee = false,
@@ -73,6 +75,8 @@ export function PlatformTopBar({
   canCrm: boolean;
   roles: string[];
   tabAccess: string[] | null;
+  /** This person's own tab exceptions — the palette follows the menu. */
+  access?: ExceptionAccess;
   rbacActive: boolean;
   navMotion: NavMotion;
   /** The employee frame (11 Dec 2026): a wide search box, the bell in the bar,
@@ -148,7 +152,8 @@ export function PlatformTopBar({
       for (const n of CRM_NAV) {
         if (rbacActive) {
           const roleOk = isSuperAdmin(roles) || n.roles.some((r) => roles.includes(r));
-          const permitted = tabVisible(tabAccess, crmTabKey(n.path), roleOk);
+          const own = isSuperAdmin(roles) ? null : navException(access, n.path);
+          const permitted = own ?? tabVisible(tabAccess, crmTabKey(n.path), roleOk);
           if (!permitted) continue;
         }
         out.push({
@@ -162,6 +167,7 @@ export function PlatformTopBar({
     }
     if (employee) {
       for (const n of EMPLOYEE_NAV) {
+        if (navException(access, n.path) === false) continue;
         out.push({ id: `emp:${n.path || "home"}`, label: n.label, group: "My pages", icon: n.icon as LucideIcon, run: () => crmNavigate(n.path) });
       }
     }
@@ -189,7 +195,7 @@ export function PlatformTopBar({
       run: () => toggleTheme(),
     });
     return out;
-  }, [navItems, canCrm, roles, tabAccess, rbacActive, canSchedule, onNavigate, onSchedule, isDark, toggleTheme, employee]);
+  }, [navItems, canCrm, roles, tabAccess, access, rbacActive, canSchedule, onNavigate, onSchedule, isDark, toggleTheme, employee]);
 
   const renderTab = (item: PlatformNavItem) => {
     const Icon = item.icon;

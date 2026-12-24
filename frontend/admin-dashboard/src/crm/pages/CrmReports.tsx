@@ -4,7 +4,7 @@
  * (Admin/CEO ONLY — server-enforced by `GET /api/reports/revenue`). */
 import { useEffect, useMemo, useState } from "react";
 import {
-  BarChart3, BookOpen, Briefcase, Clock3, Download, IndianRupee, Landmark, ReceiptText, TrendingUp, UserSearch, type LucideIcon,
+  BarChart3, BookOpen, Briefcase, Clock3, Download, IndianRupee, Landmark, ReceiptText, Target, TrendingUp, UserSearch, type LucideIcon,
 } from "lucide-react";
 import { InvoiceSummaryReport } from "./reports/InvoiceSummaryReport";
 import { CandidateBillingReport } from "./reports/CandidateBillingReport";
@@ -13,9 +13,11 @@ import { authFetch } from "../../api/client";
 import { qs, crmGet } from "../api";
 import { useHasRole, useMe } from "../CrmApp";
 import { crmTabVisibleFromMe, useSubTabs } from "../useAccess";
+import { tabHidden } from "../accessRules";
 import { RevenueReport } from "./reports/RevenueReport";
 import { CustomerLedgerReport } from "./reports/CustomerLedgerReport";
 import { RecruiterProductivity } from "./reports/RecruiterProductivity";
+import { RmgProductivity } from "./reports/RmgProductivity";
 import { DataTable } from "../components/DataTable";
 import type { Column } from "../components/DataTable";
 import { ErrorBox, Field, StatusBadge, btnSecondary, inputCls, useToast } from "../components/ui";
@@ -25,7 +27,7 @@ import type { CandidateStatus } from "../components/CandidateStatusBadge";
 import { usePageTab } from "../lib/pageState";
 import { fmtDateShort } from "../../lib/datetime";
 
-type TabKey = "opportunities" | "profiles" | "productivity" | "financial" | "revenue" | "invoice_summary" | "customer_ledger" | "candidate_billing";
+type TabKey = "opportunities" | "profiles" | "productivity" | "rmg_productivity" | "financial" | "revenue" | "invoice_summary" | "customer_ledger" | "candidate_billing";
 
 const TABS = [
   { key: "opportunities", label: "Opportunities" },
@@ -48,6 +50,9 @@ const INVOICE_SUMMARY_TAB = { key: "invoice_summary", label: "Invoice Summary" }
    one line per issued tax invoice by invoice date: Invoice Date · No. · Basic ·
    GST · Grand Total · Received · TDS · Balance, with a CA's filters, group
    totals, CSV / Excel. Finance + Admin / CEO by role. */
+/* RMG Productivity (24 Dec 2026) — the RMG's monthly status sheet, counted by
+   Orbit. RMG · Admin · CEO by ROLE only (the server refuses everyone else). */
+const RMG_TAB = { key: "rmg_productivity", label: "RMG Productivity" };
 const CANDIDATE_BILLING_TAB = { key: "candidate_billing", label: "Candidate Billing Data" };
 const LEDGER_TAB = { key: "customer_ledger", label: "Customer Ledger" };
 
@@ -57,6 +62,7 @@ const TAB_LOOK: Record<string, { icon: LucideIcon; blurb: string; tone: string }
   opportunities: { icon: Briefcase, blurb: "Every deal by team and stage, with RFI value.", tone: "from-sky-500 to-indigo-600" },
   profiles: { icon: UserSearch, blurb: "Candidates in the pipeline with CTC and hike.", tone: "from-violet-500 to-fuchsia-600" },
   productivity: { icon: TrendingUp, blurb: "Each recruiter's sourcing, pipeline and outcomes in a window.", tone: "from-emerald-500 to-teal-600" },
+  rmg_productivity: { icon: Target, blurb: "Positions, hiring funnel, bench and customers, month by month.", tone: "from-blue-600 to-teal-600" },
   financial: { icon: Landmark, blurb: "POs, invoices, payments and TDS in one place.", tone: "from-amber-500 to-orange-600" },
   revenue: { icon: IndianRupee, blurb: "Billed, collected and the invoice tracker, by period.", tone: "from-rose-500 to-pink-600" },
   candidate_billing: { icon: Clock3, blurb: "Emp ID · client · resource · billing month · hours · days — every timesheet.", tone: "from-amber-500 to-orange-600" },
@@ -65,13 +71,13 @@ const TAB_LOOK: Record<string, { icon: LucideIcon; blurb: string; tone: string }
 };
 
 /** Tabs that host their own component (no shared DataTable / CSV export). */
-const HOSTED_TABS: ReadonlySet<TabKey> = new Set<TabKey>(["financial", "revenue", "productivity", "invoice_summary", "customer_ledger", "candidate_billing"]);
+const HOSTED_TABS: ReadonlySet<TabKey> = new Set<TabKey>(["financial", "revenue", "productivity", "rmg_productivity", "invoice_summary", "customer_ledger", "candidate_billing"]);
 
 const TEAM_OPTIONS = ["Sales", "RMG", "TA"];
 const OPP_STATUS_OPTIONS = ["Active", "On Hold", "Rejected", "Closed", "Archived"];
 const PROFILE_STATUS_OPTIONS = ["Active", "Rejected", "Joined"];
 
-const CSV_FILENAMES: Record<Exclude<TabKey, "financial" | "revenue" | "productivity" | "invoice_summary" | "customer_ledger" | "candidate_billing">, string> = {
+const CSV_FILENAMES: Record<Exclude<TabKey, "financial" | "revenue" | "productivity" | "rmg_productivity" | "invoice_summary" | "customer_ledger" | "candidate_billing">, string> = {
   opportunities: "opportunities-report.csv",
   profiles: "candidate-profiles-report.csv",
 };
@@ -199,8 +205,12 @@ export function CrmReportsPage() {
   // while Financial Reports is open to them (the server gate reads both ticks).
   const ledgerRoleOk = useHasRole("Finance");
   const showLedger = ledgerRoleOk && (sub.allowed("customer_ledger", true) || showFinancial);
+  const rmgRoleOk = useHasRole("RMG");
+  // By role, unless this one login had it switched off (Manage ▸ Roles & tabs).
+  const showRmg = rmgRoleOk && !tabHidden(me.access, "reports/rmg_productivity");
   const tabs = [
     ...TABS.filter((t) => sub.allowed(t.key)),
+    ...(showRmg ? [RMG_TAB] : []),
     ...(showRevenue ? [{ key: "revenue", label: "Revenue" }] : []),
     ...(showLedger ? [LEDGER_TAB] : []),
     ...(showInvoiceSummary ? [INVOICE_SUMMARY_TAB] : []),
@@ -272,7 +282,7 @@ export function CrmReportsPage() {
       const href = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = href;
-      a.download = CSV_FILENAMES[tab as Exclude<TabKey, "financial" | "revenue" | "productivity" | "invoice_summary" | "customer_ledger" | "candidate_billing">];
+      a.download = CSV_FILENAMES[tab as Exclude<TabKey, "financial" | "revenue" | "productivity" | "rmg_productivity" | "invoice_summary" | "customer_ledger" | "candidate_billing">];
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -452,6 +462,8 @@ export function CrmReportsPage() {
         showLedger && <CustomerLedgerReport />
       ) : tab === "productivity" ? (
         <RecruiterProductivity />
+      ) : tab === "rmg_productivity" ? (
+        showRmg && <RmgProductivity />
       ) : error ? (
         <ErrorBox error={error} onRetry={() => setTick((t) => t + 1)} />
       ) : (

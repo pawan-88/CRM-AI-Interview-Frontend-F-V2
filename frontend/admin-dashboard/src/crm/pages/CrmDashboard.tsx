@@ -16,6 +16,7 @@ import {
 } from "../components/controlTower";
 import type { PeriodKind, StateTone } from "../components/controlTower";
 import { WorkDesk } from "./dashboard/WorkDesk";
+import { MyTargets } from "./dashboard/MyTargets";
 import { PanelDashboard } from "./dashboard/PanelDashboard";
 import { HiringManagerDashboard } from "./dashboard/HiringManagerDashboard";
 import { PoExpiryPanel } from "./dashboard/PoExpiryPanel";
@@ -738,6 +739,7 @@ export function CrmDashboardPage() {
           {showPoExpiry && <PoExpiryPanel />}
           {showBench && <BenchCard />}
           {showRmg && <RmgSection />}
+          {(me.roles || []).includes("TA") && <MyTargets />}
           {showTa && <TaSection />}
           {showTaTracking && <TaTrackingSection mine />}
           {showFinance && <FinanceSection />}
