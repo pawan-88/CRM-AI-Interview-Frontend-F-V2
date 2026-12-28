@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeText, entryNumbers, funnelOf, madeOf, moveTone, notesFor, peopleShown, shiftMonth, show, whyBlank } from "./rmgProductivityModel";
+import { changeText, entryNumbers, funnelOf, madeOf, moveTone, namesChanged, namesPayload, notesFor, peopleShown, shiftMonth, show, whyBlank } from "./rmgProductivityModel";
 import type { Metric, Report } from "./rmgProductivityModel";
 
 const m = (key: string, value: number | null, extra: Partial<Metric> = {}): Metric => ({
@@ -60,5 +60,24 @@ describe("RMG Productivity", () => {
     const all = [who(1, true, 0), who(2, false, 3), who(3, false, 0), who(4, false, null)];
     expect(peopleShown(all).map((p) => p.user_id)).toEqual([1, 2]);
     expect(peopleShown(all, 3).map((p) => p.user_id)).toEqual([1, 2, 3]);
+  });
+});
+
+describe("Manage names", () => {
+  const row = (user_id: number, automatic: boolean, shown: boolean) =>
+    ({ user_id, name: `P${user_id}`, is_rmg: false, login_off: false, automatic, shown, screened: 0 });
+  it("sends the names taken out and the names put in, nothing else", () => {
+    const now = [row(1, true, true), row(2, true, false), row(3, false, true), row(4, false, false)];
+    expect(namesPayload(now)).toEqual({ hidden: [2], added: [3] });
+  });
+  it("knows when nothing changed", () => {
+    const was = [row(1, true, true), row(2, true, true)];
+    expect(namesChanged(was, was.map((r) => ({ ...r })))).toBe(false);
+    expect(namesChanged(was, [...was, row(9, false, false)])).toBe(false);
+    expect(namesChanged(was, [was[0], { ...was[1], shown: false }])).toBe(true);
+  });
+  it("always shows a name Admin put in", () => {
+    const people = [{ user_id: 7, name: "New", is_rmg: false, put_in: true, figures: { screened: 0 } }];
+    expect(peopleShown(people)).toHaveLength(1);
   });
 });

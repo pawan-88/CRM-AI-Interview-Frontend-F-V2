@@ -84,6 +84,15 @@ let _recordingStartedAt = 0;   // ms epoch; the clip's true length for per-minut
 let _recorderSession = 0;      // bumped for every MediaRecorder we open
 let _recordingTx = null;       // { session, chunks, text } — last whole-recording transcript applied
 let _recordingTxInFlight = null; // { session, chunks, promise } — the one running now
+// A recording the server could not turn into text (28 Dec 2026). It used to be
+// thrown away and the mic left closed: Send Response then said "No answer
+// captured" for ever and only Skip worked, so a spoken answer was lost. It is
+// kept until the question changes; Send and Skip both try it again.
+let _unreadAudio = [];         // [{ blob, durationMs }] — oldest first
+/** Shown instead of "Listening…" when the mic reopens (why it did). */
+let _micReopenMessage = "";
+/** The mic was reopened on this question: silence must not auto-skip it. */
+let _noAutoSkipThisTurn = false;
 let spokenAnswerText = "";
 let lastSpokenQuestion = "";
 let lastSpeakTs = 0;
@@ -131,6 +140,12 @@ const FINALIZE_GRACE_MS = 12000;
  */
 const SUBMIT_TAIL_GRACE_MS = 2500;
 const SUBMIT_TRANSCRIPT_WAIT_MS = 8000;
+/** Ceilings so a stuck request can never leave both buttons dead (28 Dec 2026). */
+const TRANSCRIBE_TIMEOUT_MS = 30000;   // one speech-to-text request
+const TAIL_TOTAL_WAIT_MS = 12000;      // Send, when the answer is already on hand
+const UNREAD_RETRY_MS = 20000;         // Send, reading a kept recording again
+const UNREAD_SKIP_RETRY_MS = 8000;     // Skip, same
+const ANSWER_POST_TIMEOUT_MS = 60000;  // saving the answer
 
 let _unloadGuardInstalled = false;
 
@@ -145,6 +160,8 @@ function _resetQuestionTurnState(reason = "new_question") {
   _bypassTranscription = false;
   _transcriptionInFlight = false;
   recordedChunks = [];
+  _unreadAudio = [];
+  _noAutoSkipThisTurn = false;
   _setSpokenAnswer("");
   try {
     console.info("[candidate-turn] state_reset", { reason });
@@ -1245,17 +1262,21 @@ function _mergeVoiceTranscript(existing, incoming) {
 }
 
 /** Full-blob STT when VAD/Whisper segments produced no text (warmup or missed VAD). */
-async function _transcribeRecordedChunksFallback(chunks = recordedChunks) {
+async function _transcribeRecordedChunksFallback(chunks = recordedChunks, turnSeq = _questionLoadSeq) {
   const blob = new Blob(chunks, { type: "audio/webm" });
   if (!blob.size) return "";
+  const durationMs = _recordingStartedAt ? Date.now() - _recordingStartedAt : 0;
   try {
     console.info("[candidate-stt] blob_fallback", { bytes: blob.size });
     return await _transcribeCapturedAudio(blob);
   } catch (err) {
     console.warn("[candidate-stt] blob_fallback_failed", err?.message || err);
+    // Not silence — the service failed. Keep the recording for another try
+    // (the recorder's own copy is dropped as soon as it stops).
+    if (turnSeq === _questionLoadSeq && blob.size >= RECORDED_AUDIO_MIN_BYTES) {
+      _unreadAudio.push({ blob, durationMs });
+    }
     if (err instanceof TranscribeUnavailableError) {
-      // The audio is still in `recordedChunks`; tell the candidate instead of
-      // pretending they said nothing.
       _setStatusText("We couldn't transcribe your answer just now — tap Send Response to retry.");
     }
     return "";
@@ -1325,7 +1346,7 @@ async function _transcribeRecordingOnce() {
   const job = { session, chunks, turnSeq: _questionLoadSeq, promise: null };
   const snapshot = recordedChunks.slice();
   job.promise = (async () => {
-    const text = await _transcribeRecordedChunksFallback(snapshot);
+    const text = await _transcribeRecordedChunksFallback(snapshot, job.turnSeq);
     _applyRecordingTranscript(job, text);
   })();
   _recordingTxInFlight = job;
@@ -1430,11 +1451,12 @@ async function startMicRecordingAuto() {
       _setMicUi(true);
       const st = document.getElementById("candidateStatus");
       if (st) {
-        st.innerText = state.autoAdvance?.enabled
+        st.innerText = _micReopenMessage || (state.autoAdvance?.enabled
           ? "Speak your answer — we'll detect when you're done."
-          : "Listening… speak your answer, then tap Send Response.";
+          : "Listening… speak your answer, then tap Send Response.");
+        _micReopenMessage = "";
       }
-      _startAutoAdvanceForTurn(!!state.isWarmupTurn);
+      _startAutoAdvanceForTurn(!!state.isWarmupTurn, { autoSkip: !_noAutoSkipThisTurn });
       _startWarmupCountdownIfNeeded();
     };
     rec.ondataavailable = (event) => {
@@ -1615,7 +1637,44 @@ async function _pickAudioStream() {
 
 function _transcribeCapturedAudio(blob) {
   const durationMs = _recordingStartedAt ? Date.now() - _recordingStartedAt : 0;
-  return transcribeAudioBlob(blob, "candidate-response.webm", { durationMs });
+  return transcribeAudioBlob(blob, "candidate-response.webm", { durationMs, timeoutMs: TRANSCRIBE_TIMEOUT_MS });
+}
+
+/** Read the kept recordings again; what is read goes in front of the answer. */
+async function _retryUnreadAudio(maxMs) {
+  if (!_unreadAudio.length) return "";
+  const seq = _questionLoadSeq;
+  const deadline = Date.now() + maxMs;
+  const texts = [];
+  for (const item of _unreadAudio.slice()) {
+    const left = deadline - Date.now();
+    if (left < 1000) break;
+    try {
+      const text = await transcribeAudioBlob(item.blob, "candidate-response.webm", {
+        durationMs: item.durationMs,
+        timeoutMs: left,
+      });
+      if (seq !== _questionLoadSeq) return "";
+      _unreadAudio = _unreadAudio.filter((x) => x !== item);
+      if (text) texts.push(text);
+    } catch (err) {
+      console.warn("[candidate-stt] kept_recording_still_unread", err?.message || err);
+      break; // the service is still down — the recording stays for the next press
+    }
+  }
+  if (!texts.length) return "";
+  _setSpokenAnswer(_mergeVoiceTranscript(texts.join(" "), spokenAnswerText));
+  return String(spokenAnswerText || "").trim();
+}
+
+/** Nothing was saved on this press: open the mic again so they can go on speaking. */
+async function _reopenMicForTurn() {
+  if (state.liveHold || _interviewFlowStopped || state.endingInterview || state.redirecting) return;
+  if (isMicListening) return;
+  _noAutoSkipThisTurn = true;
+  const st = document.getElementById("candidateStatus");
+  _micReopenMessage = st ? st.innerText : "";
+  await startMicRecordingAuto();
 }
 
 export function setScreenNavigator(fn) {
@@ -2009,9 +2068,12 @@ async function _finalizeSkipTranscriptCapture() {
     if (flushed) _setSpokenAnswer(_mergeVoiceTranscript(spokenAnswerText, flushed));
   }
   if (!String(spokenAnswerText || "").trim() && recordedChunks.length > 0) {
-    const recovered = await _finalizeMicTranscription();
+    const recovered = await Promise.race([_finalizeMicTranscription(), _delay(TAIL_TOTAL_WAIT_MS)]);
     if (recovered) _setSpokenAnswer(recovered);
   }
+  // Skip pressed after an answer we could not read: one more try before it is
+  // stored as skipped (28 Dec 2026).
+  if (!String(spokenAnswerText || "").trim()) await _retryUnreadAudio(UNREAD_SKIP_RETRY_MS);
   return _collectPendingAnswerText();
 }
 
@@ -2024,6 +2086,7 @@ function _autoSkipMustWaitForTranscription(autoAdvanceMeta) {
   const trigger = String(autoAdvanceMeta?.trigger || "");
   const automatic = trigger === "silent_no_response" || trigger === "no_response";
   if (!automatic) return false;
+  if (_unreadAudio.length) return true;
   return _recordedAudioBytes() >= RECORDED_AUDIO_MIN_BYTES && transcriptionRecentlyDown();
 }
 
@@ -2158,8 +2221,9 @@ export async function submitCandidateAnswer(forceSkip = false, _retryAfterTransc
         question_index: state.currentQuestionIndex,
         recorded_bytes: _recordedAudioBytes(),
       });
-      _setStatusText("We heard you but couldn't transcribe the answer — tap Send Response to retry, or Skip Question.");
+      _setStatusText("We heard you but couldn't read the answer yet — tap Send Response to try again.");
       _releasePress();
+      await _reopenMicForTurn();
       return;
     }
   }
@@ -2240,8 +2304,9 @@ export async function submitCandidateAnswer(forceSkip = false, _retryAfterTransc
       if (existingTranscript) {
         if (!String(spokenAnswerText || "").trim()) _setSpokenAnswer(existingTranscript);
         if (recorderActive || isMicListening) {
-          // We already hold the answer — this only catches trailing words.
-          await waitForMicTranscriptionIdleWithTimeout(SUBMIT_TAIL_GRACE_MS);
+          // We already hold the answer — this only catches trailing words, and
+          // a slow transcriber must not hold the buttons.
+          await Promise.race([waitForMicTranscriptionIdleWithTimeout(SUBMIT_TAIL_GRACE_MS), _delay(TAIL_TOTAL_WAIT_MS)]);
         }
       } else if (awaitingTranscript) {
         _pendingManualSubmit = true;
@@ -2280,15 +2345,27 @@ export async function submitCandidateAnswer(forceSkip = false, _retryAfterTransc
         if (recovered) ans = recovered;
       }
     }
+    if (!explicitSkip && _unreadAudio.length) {
+      _setResponseProcessingUi(true, "Reading your answer again…");
+      ans = (await _retryUnreadAudio(UNREAD_RETRY_MS)) || ans;
+      if (_interviewFlowStopped || state.endingInterview || state.redirecting) {
+        _answerSubmitInFlight = false;
+        _pressInFlight = false;
+        return;
+      }
+    }
     if (!explicitSkip && !ans) {
       _setResponseProcessingUi(false, "");
       _setInterviewPhase("waiting_for_answer");
       setLiveTranscriptVisible(state.showSpokenText);
-      const emptyMsg = "No answer captured. Speak first, then tap Send Response.";
+      const emptyMsg = _unreadAudio.length
+        ? "Your answer is recorded, but we could not read it yet. Please wait a few seconds and tap Send Response again."
+        : "We could not hear an answer. The microphone is on — please speak again, then tap Send Response.";
       if (statusEl) statusEl.innerText = emptyMsg;
-      _showCandidateToast(emptyMsg);
+      _showCandidateToast(emptyMsg, 7000);
       _answerSubmitInFlight = false;
       _releasePress();
+      await _reopenMicForTurn();
       return;
     }
 
@@ -2366,7 +2443,7 @@ export async function submitCandidateAnswer(forceSkip = false, _retryAfterTransc
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: params,
-    });
+    }, { timeoutMs: ANSWER_POST_TIMEOUT_MS });
     if (res.status === 409) {
       let blocked = null;
       try {
@@ -2392,7 +2469,11 @@ export async function submitCandidateAnswer(forceSkip = false, _retryAfterTransc
         _setResponseProcessingUi(false, "We heard you speaking — please finish your answer and tap Send Response.");
         _setInterviewPhase("listening");
         setAiState("Listening...");
-        _startAutoAdvanceForTurn(!!state.isWarmupTurn, { autoSkip: false });
+        // The skip closed the microphone; open it again or there is nothing
+        // to finish the answer with (28 Dec 2026).
+        _setSendResponseEnabled(true);
+        _pressInFlight = false;
+        await _reopenMicForTurn();
         return;
       }
       // The body is consumed — handleJson(res) would throw "body stream
@@ -2437,9 +2518,18 @@ export async function submitCandidateAnswer(forceSkip = false, _retryAfterTransc
   } catch (err) {
     if (_interviewFlowStopped || state.endingInterview || state.redirecting) return;
     console.error("[FLOW] ANSWER_SUBMIT_FAILED", err);
-    _setResponseProcessingUi(false, `Error: ${err.message}`);
+    if (/already completed/i.test(String(err?.message || err))) {
+      await submitInterview({});
+      return;
+    }
+    // The answer text is kept: Send Response posts it again for this same turn.
+    const why = err?.name === "AbortError"
+      ? "The interview server is taking too long to respond."
+      : String(err?.message || err).replace(/\.?$/, ".");
+    const failMsg = `Error: ${why} Your answer is kept — tap Send Response again.`;
+    _setResponseProcessingUi(false, failMsg);
     _setInterviewPhase("waiting_for_answer");
-    setAiState(`Error: ${err.message}`);
+    setAiState(failMsg);
     setLiveTranscriptVisible(state.showSpokenText);
     _setSendResponseEnabled(true);
   } finally {

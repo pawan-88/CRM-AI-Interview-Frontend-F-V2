@@ -16,7 +16,7 @@ import { PageErrorBoundary } from "../components/PageErrorBoundary";
 import { crmGet, crmPost, CrmApiError } from "./api";
 import { CrmLink, CrmRouter, crmNavigate, isPushNavigation, readCrmPath } from "./routerHooks";
 import { CRM_ROUTES } from "./routes";
-import { ADDED_ONLY_NAV, CRM_NAV, EMPLOYEE_INTERVIEWER_ONLY, EMPLOYEE_NAV, type CrmNavItem } from "./nav";
+import { ADDED_ONLY_NAV, CRM_NAV, EMPLOYEE_INTERVIEWER_ONLY, EMPLOYEE_NAV, joinInterviews, type CrmNavItem } from "./nav";
 import { ErrorBox, Spinner } from "./components/ui";
 import { MOTION_DUR, MOTION_EASE_OUT } from "./components/motion3d";
 import { SidebarUserBlock } from "./components/SidebarUserBlock";
@@ -656,6 +656,120 @@ export function NotificationsBell() {
   );
 }
 
+/**
+ * Every menu page this login has — the ONE rule, before pages are joined for the menu
+ * (moved out of the component unchanged on 25 Dec 2026, so each role can be tested).
+ */
+export function visibleNavItems(me: Me, hasMentees = false): CrmNavItem[] {
+  // The Customer page is the hub (Aug 2026): these pages exist as tabs inside
+  // every customer, so anyone who can open Customers reaches them customer-
+  // first and their sidebar entries disappear — the rail stays short. Users
+  // WITHOUT Customers access (Finance, RMG, HR, employees) keep the global
+  // entries: for them the sidebar is the only road to those pages.
+  // "opportunities" is NOT here although the hub covers it: that sidebar
+  // entry is also the Requirements workspace (cross-customer sourcing for
+  // TA/RMG), which no customer tab replaces.
+  // "timesheets" left the set in Aug 2026: it became the attendance hub
+  // hosting Payroll, My Leave and Leave Applications — personal tabs no
+  // customer tab replaces, so the global entry stays for everyone.
+  // "projects" is deliberately NOT here any more: it became the project hub
+  // (PE / Timesheets / POs / Invoices tabs) replacing the Timesheets entry.
+  // "invoices" left the set on 20 Nov 2026 (user ask): it is its own entry under
+  // Projects for everyone who reads invoices.
+  const HUB_COVERED = new Set([
+    "project-employees", "holidays",
+    "pos",
+  ]);
+  const customersRoleOk = isSuperAdmin(me.roles)
+    || (NAV.find((n) => n.path === "customers")?.roles || []).some((r) => me.roles.includes(r));
+  const hasCustomersAccess = crmTabVisibleFromMe(me, "customers", customersRoleOk, false);
+
+  // An employee-only login gets ONE fixed sidebar (27 Nov 2026) — see nav.EMPLOYEE_NAV.
+  const employeeOnly = isEmployeeOnlyLogin(me);
+  const takesInterviews = employeeOnly && crmTabVisibleFromMe(me, "my-interviews", false, false);
+  // This person's own tab exceptions (Users ▸ Manage ▸ Roles & tabs) come first,
+  // whatever the rule below says: hidden = gone, added = shown (24 Dec 2026).
+  const listed = employeeOnly
+    ? EMPLOYEE_NAV.filter((n) => navException(me.access, n.path) !== false && (takesInterviews || !EMPLOYEE_INTERVIEWER_ONLY.has(n.path))
+      && (n.path !== "my-team" || !!me.manages_people)
+      && (n.path !== "my-mentees" || hasMentees))
+    : NAV.filter((n) => {
+    const own = isSuperAdmin(me.roles) ? null : navException(me.access, n.path);
+    if (own !== null) return own;
+    const roleOk = isSuperAdmin(me.roles) || n.roles.some((r) => me.roles.includes(r));
+    const mandatory = n.path === "";
+    if (hasCustomersAccess && HUB_COVERED.has(n.path)) return false;
+    // Admin/CEO reach Template Requests inside Opportunities (sub-tab after
+    // Applicants, 26 Aug 2026) — their sidebar entry hides. TA/RMG keep it:
+    // for them it is a primary work queue, not an oversight view.
+    if (n.path === "template-requests" && isSuperAdmin(me.roles)) return false;
+    // The RMG Desk follows the approval the server gates it on, so a GM
+    // (custom role) sees it and a templated RMG without the approval does not.
+    // 25 Nov 2026: each of these six pages is also a tab in Access Control ▸ Roles &
+    // permissions — a configured role decides by its tick (B-V2 migration 0161 wrote
+    // the pages each role saw before); otherwise the rule below decides.
+    if (n.path === "screening-desk") {
+      return crmTabVisibleFromMe(me, "screening-desk", canApprove(me, "profile.rmg_screening"), false);
+    }
+    // Talent Pool: its tab grant, or the screening approval (the server's
+    // `screener_or` — a GM custom role is admitted the same way).
+    // Bench & Deployed (23 Nov 2026): its tab grant, RMG by role, or a screener (GM).
+    if (n.path === "bench") {
+      return crmTabVisibleFromMe(me, "bench", roleOk, false) || canApprove(me, "profile.rmg_screening");
+    }
+    // My Workspace: every employee's own page — never Admin / CEO.
+    if (n.path === "my-workspace") {
+      return !isSuperAdmin(me.roles) && crmTabVisibleFromMe(me, "my-workspace", roleOk, false);
+    }
+    if (n.path === "talent-pool") {
+      return crmTabVisibleFromMe(me, "talent-pool", roleOk, false) || canApprove(me, "profile.rmg_screening");
+    }
+    // Careers Applications: TA · RMG by role, or whoever screens as RMG (GM) — the
+    // server's `screener_or(gated_read("requirements", "TA", "RMG"))`.
+    if (n.path === "careers-applications") {
+      return crmTabVisibleFromMe(me, "careers-applications",
+        crmTabVisibleFromMe(me, "requirements", roleOk, false) || canApprove(me, "profile.rmg_screening"), false);
+    }
+    // Received Amount is a Finance desk entry only (19 Oct 2026, user rule) — every other
+    // login (Admin / CEO included) reaches received amounts from the customer branch page.
+    if (n.path === "received-amounts" || n.path === "received-tds") {
+      return !isSuperAdmin(me.roles) && crmTabVisibleFromMe(me, n.path, me.roles.includes("Finance"), false);
+    }
+    // Company leave (11 Dec 2026): HR's Leave Desk follows the Leave Applications grant
+    // (the server's gate); "My leave" is every staff login's own leave — never Admin / CEO.
+    if (n.path === "leave-desk") return crmTabVisibleFromMe(me, "leave-applications", roleOk, false);
+    // Task groups (21 Dec 2026): every login sees the groups it was added to.
+    if (n.path === "task-groups") return true;
+    if (n.path === "my-leave") return !isSuperAdmin(me.roles) && roleOk;
+    // Expenses (4 Nov 2026): Finance + Admin / CEO by role — the server's gate.
+    if (n.path === "expenses") {
+      return crmTabVisibleFromMe(me, "expenses", me.roles.includes("Finance") || isSuperAdmin(me.roles), false);
+    }
+    // E-invoices (21 Oct 2026): Finance + every Sales rung + Admin / CEO, and a
+    // templated login only while its template opens Invoices (the server gate).
+    if (n.path === "invoices") return roleOk && crmTabVisibleFromMe(me, "invoices", roleOk, false);
+    // E-invoices reads the invoice list, so it also needs Invoices (View).
+    if (n.path === "e-invoices") {
+      return crmTabVisibleFromMe(me, "e-invoices", roleOk, false) && crmTabVisibleFromMe(me, "invoices", roleOk, false);
+    }
+    // Merged Opportunities workspace: show if either opportunities OR requirements tab is allowed.
+    if (n.path === "opportunities") {
+      return (
+        crmTabVisibleFromMe(me, "opportunities", roleOk, mandatory) ||
+        crmTabVisibleFromMe(me, "requirements", roleOk, mandatory)
+      );
+    }
+    return crmTabVisibleFromMe(me, n.path, roleOk, mandatory);
+  });
+
+  // A tab added for this person that has no menu entry of its own for them (an extra
+  // page of an employee login; Payroll, which usually lives inside Timesheets).
+  const shownPaths = new Set(listed.map((n) => n.path));
+  const visible: CrmNavItem[] = [...listed, ...[...(employeeOnly ? NAV : []), ...ADDED_ONLY_NAV]
+    .filter((n) => tabAdded(me.access, n.path) && !shownPaths.has(n.path))];
+  return visible;
+}
+
 /** Role-filtered nav links, shared by the desktop sidebar and the mobile drawer.
  * `variant="drawer"` uses ≥44px touch targets and its own layoutId.
  * `collapsed` (desktop rail only): icon-only + flyout label on hover/focus. */
@@ -766,6 +880,26 @@ function useEmployeeCardLine(enabled: boolean): string {
   return line;
 }
 
+/** The pages of a joined menu entry, as tabs above the page (Interviews, 25 Dec 2026). */
+export function PageTabs({ pages, path, badges }: { pages: CrmNavItem[]; path: string; badges?: Record<string, NavBadge> }) {
+  return (
+    <nav aria-label="Interviews" className="mb-3 inline-flex max-w-full flex-wrap gap-1 rounded-control border border-subtle bg-surface-1 p-1 shadow-raised">
+      {pages.map((p) => {
+        const on = crmNavItemActive(path, p.path);
+        const badge = badges?.[p.path];
+        return (
+          <CrmLink key={p.path} to={p.path} aria-current={on ? "page" : undefined}
+            className={`inline-flex items-center gap-2 rounded-control px-3.5 py-2 text-sm font-semibold transition-colors ${focusRing} ${
+              on ? "bg-brand-600 text-white" : "text-secondary hover:bg-surface-2"}`}>
+            <p.icon size={15} aria-hidden /> {p.label}
+            {badge && <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${NAV_BADGE_CLS[badge.tone]}`}>{badge.text}</span>}
+          </CrmLink>
+        );
+      })}
+    </nav>
+  );
+}
+
 function CrmNavLinks({
   items,
   path,
@@ -798,11 +932,11 @@ function CrmNavLinks({
             )}
             <CrmNavLinkItem
               item={n}
-              active={crmNavItemActive(path, n.path)}
+              active={(n.members ?? [n]).some((m) => crmNavItemActive(path, m.path))}
               drawer={drawer}
               rail={rail}
               reduce={reduce}
-              badge={badges?.[n.path]}
+              badge={(n.members ?? [n]).map((m) => badges?.[m.path]).find(Boolean)}
               light={light}
             />
           </React.Fragment>
@@ -1110,112 +1244,9 @@ export default function CrmApp() {
     );
   }
 
-  // The Customer page is the hub (Aug 2026): these pages exist as tabs inside
-  // every customer, so anyone who can open Customers reaches them customer-
-  // first and their sidebar entries disappear — the rail stays short. Users
-  // WITHOUT Customers access (Finance, RMG, HR, employees) keep the global
-  // entries: for them the sidebar is the only road to those pages.
-  // "opportunities" is NOT here although the hub covers it: that sidebar
-  // entry is also the Requirements workspace (cross-customer sourcing for
-  // TA/RMG), which no customer tab replaces.
-  // "timesheets" left the set in Aug 2026: it became the attendance hub
-  // hosting Payroll, My Leave and Leave Applications — personal tabs no
-  // customer tab replaces, so the global entry stays for everyone.
-  // "projects" is deliberately NOT here any more: it became the project hub
-  // (PE / Timesheets / POs / Invoices tabs) replacing the Timesheets entry.
-  // "invoices" left the set on 20 Nov 2026 (user ask): it is its own entry under
-  // Projects for everyone who reads invoices.
-  const HUB_COVERED = new Set([
-    "project-employees", "holidays",
-    "pos",
-  ]);
-  const customersRoleOk = isSuperAdmin(me.roles)
-    || (NAV.find((n) => n.path === "customers")?.roles || []).some((r) => me.roles.includes(r));
-  const hasCustomersAccess = crmTabVisibleFromMe(me, "customers", customersRoleOk, false);
-
-  // An employee-only login gets ONE fixed sidebar (27 Nov 2026) — see nav.EMPLOYEE_NAV.
+  const visible = joinInterviews(visibleNavItems(me, !!navBadges["my-mentees"]), isEmployeeOnlyLogin(me) ? "my-interviews" : "calendar");
   const employeeOnly = isEmployeeOnlyLogin(me);
-  const takesInterviews = employeeOnly && crmTabVisibleFromMe(me, "my-interviews", false, false);
-  // This person's own tab exceptions (Users ▸ Manage ▸ Roles & tabs) come first,
-  // whatever the rule below says: hidden = gone, added = shown (24 Dec 2026).
-  const listed = employeeOnly
-    ? EMPLOYEE_NAV.filter((n) => navException(me.access, n.path) !== false && (takesInterviews || !EMPLOYEE_INTERVIEWER_ONLY.has(n.path))
-      && (n.path !== "my-team" || !!me.manages_people)
-      && (n.path !== "my-mentees" || !!navBadges["my-mentees"]))
-    : NAV.filter((n) => {
-    const own = isSuperAdmin(me.roles) ? null : navException(me.access, n.path);
-    if (own !== null) return own;
-    const roleOk = isSuperAdmin(me.roles) || n.roles.some((r) => me.roles.includes(r));
-    const mandatory = n.path === "";
-    if (hasCustomersAccess && HUB_COVERED.has(n.path)) return false;
-    // Admin/CEO reach Template Requests inside Opportunities (sub-tab after
-    // Applicants, 26 Aug 2026) — their sidebar entry hides. TA/RMG keep it:
-    // for them it is a primary work queue, not an oversight view.
-    if (n.path === "template-requests" && isSuperAdmin(me.roles)) return false;
-    // The RMG Desk follows the approval the server gates it on, so a GM
-    // (custom role) sees it and a templated RMG without the approval does not.
-    // 25 Nov 2026: each of these six pages is also a tab in Access Control ▸ Roles &
-    // permissions — a configured role decides by its tick (B-V2 migration 0161 wrote
-    // the pages each role saw before); otherwise the rule below decides.
-    if (n.path === "screening-desk") {
-      return crmTabVisibleFromMe(me, "screening-desk", canApprove(me, "profile.rmg_screening"), false);
-    }
-    // Talent Pool: its tab grant, or the screening approval (the server's
-    // `screener_or` — a GM custom role is admitted the same way).
-    // Bench & Deployed (23 Nov 2026): its tab grant, RMG by role, or a screener (GM).
-    if (n.path === "bench") {
-      return crmTabVisibleFromMe(me, "bench", roleOk, false) || canApprove(me, "profile.rmg_screening");
-    }
-    // My Workspace: every employee's own page — never Admin / CEO.
-    if (n.path === "my-workspace") {
-      return !isSuperAdmin(me.roles) && crmTabVisibleFromMe(me, "my-workspace", roleOk, false);
-    }
-    if (n.path === "talent-pool") {
-      return crmTabVisibleFromMe(me, "talent-pool", roleOk, false) || canApprove(me, "profile.rmg_screening");
-    }
-    // Careers Applications: TA · RMG by role, or whoever screens as RMG (GM) — the
-    // server's `screener_or(gated_read("requirements", "TA", "RMG"))`.
-    if (n.path === "careers-applications") {
-      return crmTabVisibleFromMe(me, "careers-applications",
-        crmTabVisibleFromMe(me, "requirements", roleOk, false) || canApprove(me, "profile.rmg_screening"), false);
-    }
-    // Received Amount is a Finance desk entry only (19 Oct 2026, user rule) — every other
-    // login (Admin / CEO included) reaches received amounts from the customer branch page.
-    if (n.path === "received-amounts" || n.path === "received-tds") {
-      return !isSuperAdmin(me.roles) && crmTabVisibleFromMe(me, n.path, me.roles.includes("Finance"), false);
-    }
-    // Company leave (11 Dec 2026): HR's Leave Desk follows the Leave Applications grant
-    // (the server's gate); "My leave" is every staff login's own leave — never Admin / CEO.
-    if (n.path === "leave-desk") return crmTabVisibleFromMe(me, "leave-applications", roleOk, false);
-    // Task groups (21 Dec 2026): every login sees the groups it was added to.
-    if (n.path === "task-groups") return true;
-    if (n.path === "my-leave") return !isSuperAdmin(me.roles) && roleOk;
-    // Expenses (4 Nov 2026): Finance + Admin / CEO by role — the server's gate.
-    if (n.path === "expenses") {
-      return crmTabVisibleFromMe(me, "expenses", me.roles.includes("Finance") || isSuperAdmin(me.roles), false);
-    }
-    // E-invoices (21 Oct 2026): Finance + every Sales rung + Admin / CEO, and a
-    // templated login only while its template opens Invoices (the server gate).
-    if (n.path === "invoices") return roleOk && crmTabVisibleFromMe(me, "invoices", roleOk, false);
-    // E-invoices reads the invoice list, so it also needs Invoices (View).
-    if (n.path === "e-invoices") {
-      return crmTabVisibleFromMe(me, "e-invoices", roleOk, false) && crmTabVisibleFromMe(me, "invoices", roleOk, false);
-    }
-    // Merged Opportunities workspace: show if either opportunities OR requirements tab is allowed.
-    if (n.path === "opportunities") {
-      return (
-        crmTabVisibleFromMe(me, "opportunities", roleOk, mandatory) ||
-        crmTabVisibleFromMe(me, "requirements", roleOk, mandatory)
-      );
-    }
-    return crmTabVisibleFromMe(me, n.path, roleOk, mandatory);
-  });
-
-  // A tab added for this person that has no menu entry of its own for them (an extra
-  // page of an employee login; Payroll, which usually lives inside Timesheets).
-  const shownPaths = new Set(listed.map((n) => n.path));
-  const visible: CrmNavItem[] = [...listed, ...[...(employeeOnly ? NAV : []), ...ADDED_ONLY_NAV]
-    .filter((n) => tabAdded(me.access, n.path) && !shownPaths.has(n.path))];
+  const pageTabs = visible.find((n) => n.members?.some((m) => crmNavItemActive(path, m.path)))?.members;
 
   // A login whose ONLY page is My Interviews (the Interviewer custom role:
   // no built-in role, one granted tab) opens on it — the Dashboard would be
@@ -1410,6 +1441,7 @@ export default function CrmApp() {
                 animate={{ opacity: 1, y: 0 }}
                 transition={reduce ? { duration: MOTION_DUR.base } : { duration: MOTION_DUR.slow, ease: MOTION_EASE_OUT }}
               >
+                {pageTabs && <PageTabs pages={pageTabs} path={path} badges={navBadges} />}
                 {!isSuperAdmin(me.roles) && pageHidden(me.access, path)
                   ? <ErrorBox error="This page is switched off for your login. Ask an Admin to turn it on in Access Control ▸ Users ▸ Manage ▸ Roles & tabs." />
                   : <CrmRouter routes={CRM_ROUTES} fallback={<ErrorBox error={`Page not found: ${path}`} />} />}

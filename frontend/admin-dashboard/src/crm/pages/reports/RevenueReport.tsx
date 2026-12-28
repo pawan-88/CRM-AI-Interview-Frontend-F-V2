@@ -38,6 +38,10 @@
  * charts. The page is the tiles, the alerts, the invoice tracker and the data
  * tables (placements, revenue by project, revenue by employee, coming up,
  * efficiency, leakage). The Excel pack still carries every section.
+ *
+ * 28 Dec 2026: "Deployed heads" counts the people on a project IN the period (it was
+ * today's count whatever the month) and a tile beside it says how many of them have a
+ * tax invoice; both open the "Deployed heads vs invoices" view beside the tracker.
  */
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -54,6 +58,8 @@ import {
 import type { PeriodKind, StateTone } from "../../components/controlTower";
 import { PlacementsPanel } from "./PlacementsPanel";
 import { InvoiceTrackerPanel } from "./InvoiceTrackerPanel";
+import { DeployedInvoicesPanel } from "./DeployedInvoicesPanel";
+import { coverageLine, type DeployedData, type GroupFilter, type HeadFilters } from "./deployedInvoicesModel";
 import { RevenueTargetsModal, monthLabelOf } from "../../components/RevenueTargetsModal";
 import { ScopeFilterBar as FilterBar, type FilterOption } from "../../components/ScopeFilterBar";
 import { useDataChanged } from "../../lib/useDataChanged";
@@ -410,6 +416,29 @@ export function RevenueReport({ canSetTargets = true }: { canSetTargets?: boolea
     return () => { cancelled = true; };
   }, [query, tick]);
 
+  // Deployed heads vs their invoices — same period and scope as the page.
+  const [dep, setDep] = useState<DeployedData | null>(null);
+  const [depError, setDepError] = useState("");
+  const [depLoading, setDepLoading] = useState(true);
+  const [view, setView] = useState<"invoices" | "heads">("invoices");
+  const [headFilters, setHeadFilters] = useState<HeadFilters>({ group: "all", state: "", search: "" });
+  const viewRef = React.useRef<HTMLDivElement>(null);
+  useEffect(() => { setDep(null); setHeadFilters((f) => ({ ...f, state: "" })); }, [query]);
+  useEffect(() => {
+    let live = true;
+    setDepLoading(true); setDepError("");
+    crmGet<DeployedData>(`/api/reports/revenue/deployed-invoices${qs(query)}`)
+      .then((r) => { if (live) setDep(r.data); })
+      .catch((e: any) => { if (live) setDepError(e?.message || "Could not load the deployed people"); })
+      .finally(() => { if (live) setDepLoading(false); });
+    return () => { live = false; };
+  }, [query, tick]);
+  const openHeads = (group: GroupFilter) => {
+    setView("heads");
+    setHeadFilters({ group, state: "", search: "" });
+    window.setTimeout(() => viewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+  };
+
   /** Picking a customer drops a project that belongs to somebody else, so the
    *  two dropdowns can never describe an empty intersection. */
   const pickCustomer = (id: number | null) => {
@@ -532,7 +561,7 @@ export function RevenueReport({ canSetTargets = true }: { canSetTargets?: boolea
           <AlertsStrip alerts={data.alerts} periodLabel={data.label} />
 
           {/* The KPI strip. A tile links to the list that produced it; a derived figure stays a card. */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-8">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 min-[1800px]:grid-cols-9">
             <Tile
               label="Revenue billed"
               value={inrCompact(h!.billed)}
@@ -598,16 +627,41 @@ export function RevenueReport({ canSetTargets = true }: { canSetTargets?: boolea
             />
             <Tile
               label="Deployed heads"
-              value={data.efficiency.deployed_heads.toLocaleString("en-IN")}
-              to="project-employees"
+              value={dep ? dep.counts.heads.toLocaleString("en-IN") : "…"}
+              onClick={() => openHeads("all")}
+              active={view === "heads" && headFilters.group === "all"}
               tone="neutral"
-              sub={<>{inr(data.efficiency.revenue_per_head)} revenue per head</>}
+              title="Everybody on a project in this period. Click for the list."
+              sub={<>on a project in {data.short_label}{dep && dep.counts.heads > 0 ? <> · {inr(Math.round(h!.billed / dep.counts.heads))} revenue per head</> : null} · {data.efficiency.deployed_heads} today</>}
+            />
+            <Tile
+              label="Invoices for deployed heads"
+              value={dep ? <>{dep.counts.invoiced}<span className="text-lg text-muted"> / {dep.counts.expected}</span></> : "…"}
+              onClick={() => openHeads(dep && dep.counts.pending > 0 ? "pending" : "all")}
+              active={view === "heads" && headFilters.group === "pending"}
+              tone={!dep || !dep.counts.expected ? "neutral" : dep.counts.pending === 0 ? "success" : dep.running ? "warning" : "danger"}
+              title="Deployed people who already have a tax invoice. Click for the ones without."
+              sub={dep ? coverageLine(dep) : depError || "checking invoices…"}
             />
           </div>
 
           {/* 24 Nov 2026 — Finance's invoice tracker: one row per tax invoice of
               the period, the same columns as the Excel sheet (first sheet of the pack). */}
-          <InvoiceTrackerPanel query={query} tick={tick} onError={(m) => showToast(m, "err")} />
+          <div ref={viewRef} className="scroll-mt-4 space-y-3">
+            <div role="tablist" aria-label="Invoices or deployed people" className="inline-flex flex-wrap gap-1 rounded-card border border-subtle bg-surface-1 p-1 shadow-raised">
+              {([["invoices", "Invoice tracker", h!.invoices], ["heads", "Deployed heads vs invoices", dep?.counts.heads]] as const).map(([key, label, count]) => (
+                <button key={key} type="button" role="tab" aria-selected={view === key} onClick={() => setView(key)}
+                  className={`inline-flex h-9 items-center gap-2 rounded-control px-3.5 text-sm font-semibold transition-colors ${
+                    view === key ? "bg-brand-600 text-white" : "text-secondary hover:bg-surface-2"}`}>
+                  {label}{count !== undefined && <span className="tabular-nums opacity-80">{count}</span>}
+                </button>
+              ))}
+            </div>
+            {view === "invoices"
+              ? <InvoiceTrackerPanel query={query} tick={tick} onError={(m) => showToast(m, "err")} />
+              : <DeployedInvoicesPanel data={dep} error={depError} loading={depLoading} query={query}
+                  filters={headFilters} onFilters={setHeadFilters} onError={(m) => showToast(m, "err")} />}
+          </div>
 
           {/* People: who we placed at customers, redeployed vs newly hired. */}
           <PlacementsPanel month={month} period={period} customerId={customerId} projectId={projectId} />
@@ -768,9 +822,9 @@ export function RevenueReport({ canSetTargets = true }: { canSetTargets?: boolea
 
             <Panel title="Efficiency" hint={`Billing per deployed head · ${data.label}`}>
               <dl className="space-y-3">
-                <Stat k="Deployed headcount" v={data.efficiency.deployed_heads} />
-                <Stat k="Revenue per head" v={inr(data.efficiency.revenue_per_head)} />
-                {data.months_in_period > 1 && <Stat k="Per head, per month" v={inr(data.efficiency.revenue_per_head_per_month)} />}
+                <Stat k={`Deployed in ${data.short_label}`} v={dep ? dep.counts.heads : "…"} sub={`${data.efficiency.deployed_heads} today`} />
+                <Stat k="Revenue per head" v={dep && dep.counts.heads ? inr(Math.round(h!.billed / dep.counts.heads)) : "—"} />
+                {data.months_in_period > 1 && <Stat k="Per head, per month" v={dep && dep.counts.heads ? inr(Math.round(h!.billed / dep.counts.heads / data.months_in_period)) : "—"} />}
                 <Stat k="GST on billing" v={inr(h!.gst)} />
               </dl>
             </Panel>

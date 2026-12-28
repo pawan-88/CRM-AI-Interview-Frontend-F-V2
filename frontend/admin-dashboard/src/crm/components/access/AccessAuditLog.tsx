@@ -36,7 +36,7 @@ const GROUPS: { key: string; label: string }[] = [
   { key: "account", label: "Accounts" },
   { key: "security", label: "Passwords" },
   { key: "roles", label: "Role & template edits" },
-  { key: "settings", label: "AI engine" },
+  { key: "settings", label: "Settings" },
 ];
 
 const GROUP_LOOK: Record<AccessLogRow["group"], { icon: LucideIcon; tile: string }> = {

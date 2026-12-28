@@ -15,7 +15,7 @@ export type Ratio = {
   change: number | null; to_date: number | null; of: [number | null, number | null];
 };
 export type TrendRow = { month: string; label: string } & Record<string, number | null | string>;
-export type Person = { user_id: number; name: string; is_rmg: boolean; figures: Record<string, number | null> };
+export type Person = { user_id: number; name: string; is_rmg: boolean; /** Admin put this name in the list. */ put_in?: boolean; figures: Record<string, number | null> };
 export type Entry = {
   user_id: number; name: string; numbers: Record<string, number>; notes: Record<string, string>;
   saved_by: string | null; saved_at: string | null;
@@ -26,7 +26,15 @@ export type Report = {
   sections: { key: string; label: string }[]; metrics: Metric[]; ratios: Ratio[]; trend: TrendRow[]; people: Person[];
   reasons: { total: number; sides: Record<string, number>; items: { reason: string; count: number; sides: Record<string, number>; share: number | null }[] };
   note_fields: { key: string; label: string }[]; entries: Entry[]; can_add_for: number[];
+  can_manage_names?: boolean;
 };
+/** One name of "Manage names" (Admin / CEO). */
+export type NameRow = {
+  user_id: number; name: string; is_rmg: boolean; login_off: boolean;
+  /** Orbit puts this name in by itself (RMG role, or screened a candidate). */
+  automatic: boolean; shown: boolean; screened: number;
+};
+export type NamesPage = { people: NameRow[]; others: { user_id: number; name: string }[]; since: string };
 export type Detail = {
   metric: string; label: string; hint: string; scope: Scope; rule: string; unit: string | null; total: number | null;
   openings: boolean; period: string; added: { month: string; name: string; n: number }[];
@@ -149,8 +157,21 @@ export function entryNumbers(draft: Record<string, string>): { numbers: Record<s
   return { numbers, problem: null };
 }
 
+/** PURE — what Save sends: names taken out, and names put in that Orbit would not list itself. */
+export function namesPayload(rows: NameRow[]): { hidden: number[]; added: number[] } {
+  return {
+    hidden: rows.filter((r) => r.automatic && !r.shown).map((r) => r.user_id),
+    added: rows.filter((r) => !r.automatic && r.shown).map((r) => r.user_id),
+  };
+}
+
+/** PURE — did the ticks change against what the server sent? */
+export function namesChanged(was: NameRow[], now: NameRow[]): boolean {
+  return JSON.stringify(namesPayload(was)) !== JSON.stringify(namesPayload(now));
+}
+
 /** The people worth a card or a row: the whole RMG team, and anyone else only when
  *  they did something this month (they stay in the picker for other months). */
 export function peopleShown(people: Person[], picked: number | null = null): Person[] {
-  return people.filter((p) => p.is_rmg || p.user_id === picked || Object.values(p.figures).some((v) => (v || 0) > 0));
+  return people.filter((p) => p.is_rmg || p.put_in || p.user_id === picked || Object.values(p.figures).some((v) => (v || 0) > 0));
 }

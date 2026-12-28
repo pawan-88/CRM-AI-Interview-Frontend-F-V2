@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, ArrowRight, BarChart3, BellRing, Briefcase, CheckCircle2, ChevronLeft, ChevronRight, Download, Filter,
-  Handshake, Info, LineChart, MessageSquareText, PencilLine, Sparkles, Table2, Target, ThumbsDown, Trophy, UserRound, Users, UsersRound, X,
+  Handshake, Info, LineChart, MessageSquareText, PencilLine, Sparkles, Table2, Target, ThumbsDown, Trophy, UserRound, UserRoundCog, Users, UsersRound, X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, LabelList, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -23,6 +23,7 @@ import { useDataChanged } from "../../lib/useDataChanged";
 import { tooltipStyle } from "../../components/controlTower";
 import { ErrorBox, useToast } from "../../components/ui";
 import { AddMyNumbers, BehindTheNumber } from "./RmgProductivityDialogs";
+import { ManageNames } from "./RmgProductivityNames";
 import { changeText, funnelOf, madeOf, moveTone, notesFor, peopleShown, shiftMonth, show, sinceText, whyBlank } from "./rmgProductivityModel";
 import type { Ask, Attention, Metric, Person, Ratio, Report, Scope } from "./rmgProductivityModel";
 
@@ -123,6 +124,7 @@ export function RmgProductivity() {
   const [tick, setTick] = useState(0);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [adding, setAdding] = useState(false);
+  const [naming, setNaming] = useState(false);
   const [exporting, setExporting] = useState(false);
 
   const query = qs({ month: month || undefined, person_id: person ?? undefined });
@@ -208,6 +210,12 @@ export function RmgProductivity() {
             {(data?.people || []).map((p) => <option key={p.user_id} value={p.user_id} style={HERO_OPTION}>{p.name}{p.is_rmg ? "" : " (not in RMG)"}</option>)}
             {person && !data?.people.some((p) => p.user_id === person) && <option value={person} style={HERO_OPTION}>{data?.person || "Selected person"}</option>}
           </select>
+          {data?.can_manage_names && (
+            <button type="button" onClick={() => setNaming(true)} title="Choose whose names are in this report (Admin and CEO only)"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-bold" style={{ background: GLASS, boxShadow: LINE }}>
+              <UserRoundCog size={15} aria-hidden /> Manage names
+            </button>
+          )}
           {person && (
             <button type="button" onClick={() => setPerson(null)} className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-bold" style={{ background: "#fff", color: INK }}>
               Back to the team <X size={13} aria-hidden />
@@ -254,6 +262,15 @@ export function RmgProductivity() {
         )}
 
       {ask && data && <BehindTheNumber ask={ask} month={data.month} personId={data.person_id} personName={data.person} onClose={() => setAsk(null)} />}
+      {naming && (
+        <ManageNames onClose={() => setNaming(false)}
+          onSaved={(msg, hidden) => {
+            setNaming(false);
+            if (person && hidden.includes(person)) setPerson(null);
+            showToast(msg);
+            setTick((t) => t + 1);
+          }} />
+      )}
       {adding && data && addFor != null && (
         <AddMyNumbers month={data.month} label={data.label} people={data.people} canAddFor={canAdd} startWith={addFor} onClose={() => setAdding(false)}
           onSaved={(msg) => { setAdding(false); showToast(msg); setTick((t) => t + 1); }} />

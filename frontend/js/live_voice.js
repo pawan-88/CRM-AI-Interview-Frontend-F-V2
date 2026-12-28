@@ -25,6 +25,9 @@ import { mirrorStreamToRecording } from "./recording_mix.js";
 
 /** Wait this long for the candidate's last words to be transcribed before an answer is sent. */
 const TRANSCRIPT_SETTLE_MS = 2500;
+/** Nothing heard yet but speech is still being read: wait longer, it IS the answer. */
+const TRANSCRIPT_LATE_MS = 8000;
+let _askedAgain = false; // once per question (28 Dec 2026)
 /** After "the interview is complete", the closing must end within this long. */
 const CLOSING_MAX_MS = { withQa: 4 * 60 * 1000, plain: 45 * 1000 };
 const MAX_RECONNECTS = 2;
@@ -110,6 +113,7 @@ function _injectText(text) {
 }
 
 function _newTurn() {
+  _askedAgain = false;
   _turnSeq += 1;
   _turnText = [];
   _pendingItems.clear();
@@ -143,8 +147,8 @@ async function _flushUsage() {
 
 /* ------------------------------------------------------------------ events */
 
-async function _waitForTranscripts() {
-  const deadline = Date.now() + TRANSCRIPT_SETTLE_MS;
+async function _waitForTranscripts(maxMs = TRANSCRIPT_SETTLE_MS) {
+  const deadline = Date.now() + maxMs;
   while (_pendingItems.size && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 120));
   }
@@ -158,7 +162,17 @@ async function _advance({ skipped = false, callId = null } = {}) {
   _advancing = true;
   try {
     await _waitForTranscripts();
+    if (!_turnText.length && _pendingItems.size) await _waitForTranscripts(TRANSCRIPT_LATE_MS);
     const answer = _turnText.join(" ").replace(/\s+/g, " ").trim();
+    // Send with no words read is not a skip (28 Dec 2026): the answer used to be
+    // stored as skipped. Ask for it again — the interviewer once per question,
+    // the candidate's own button always (Skip Question is there to move on).
+    if (!skipped && !answer && (!callId || !_askedAgain)) {
+      _askedAgain = true;
+      _hooks.onStatus?.("We could not hear an answer. Please say it again, then tap Send Response.");
+      if (callId) _functionOutput(callId, { status: "not_heard", instruction: "Say you could not hear the answer and ask the candidate to repeat it." });
+      return;
+    }
     const skip = skipped || !answer;
     const resp = await _hooks.postAnswer?.({ ans: skip ? "" : answer, skipped: skip });
     if (!resp || resp.error) {

@@ -43,7 +43,7 @@ export function transcriptionRecentlyDown(withinMs = 60000) {
  * @returns {Promise<string>} the text ("" for silence / too-short clips)
  * @throws {TranscribeUnavailableError} when the service itself failed
  */
-export async function transcribeAudioBlob(blob, filename = "candidate-response.webm", { durationMs = 0 } = {}) {
+export async function transcribeAudioBlob(blob, filename = "candidate-response.webm", { durationMs = 0, timeoutMs = 0 } = {}) {
   if (!blob || !blob.size) return "";
   const fd = new FormData();
   fd.append("audio_file", blob, filename);
@@ -53,7 +53,7 @@ export async function transcribeAudioBlob(blob, filename = "candidate-response.w
 
   let res;
   try {
-    res = await apiFetch("/candidate/transcribe", { method: "POST", body: fd });
+    res = await apiFetch("/candidate/transcribe", { method: "POST", body: fd }, { timeoutMs });
   } catch (err) {
     _remember("network", err?.message || "network error");
     throw new TranscribeUnavailableError(`Transcription request failed: ${err?.message || err}`, "network", 0);

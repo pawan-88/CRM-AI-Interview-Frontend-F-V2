@@ -158,6 +158,7 @@ export function CrmLink({
   children,
   title,
   "aria-label": ariaLabel,
+  "aria-current": ariaCurrent,
   onMouseEnter,
   onMouseLeave,
   onFocus,
@@ -168,6 +169,7 @@ export function CrmLink({
   children: React.ReactNode;
   title?: string;
   "aria-label"?: string;
+  "aria-current"?: "page";
   onMouseEnter?: React.MouseEventHandler<HTMLAnchorElement>;
   onMouseLeave?: React.MouseEventHandler<HTMLAnchorElement>;
   onFocus?: React.FocusEventHandler<HTMLAnchorElement>;
@@ -178,6 +180,7 @@ export function CrmLink({
       href={crmUrl(to)}
       title={title}
       aria-label={ariaLabel}
+      aria-current={ariaCurrent}
       className={className}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}

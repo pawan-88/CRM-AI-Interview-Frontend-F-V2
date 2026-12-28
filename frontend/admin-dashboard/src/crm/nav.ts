@@ -43,6 +43,8 @@ export type CrmNavItem = {
   roles: string[];
   /** Sidebar heading the entry sits under (employee sidebar, 11 Dec 2026). */
   group?: string;
+  /** A joined entry (25 Dec 2026): the pages it opens as tabs, each still its own page. */
+  members?: CrmNavItem[];
 };
 
 /** Sidebar entries — exported for light nav-merge tests and ⌘K palette. */
@@ -168,3 +170,20 @@ export const ADDED_ONLY_NAV: CrmNavItem[] = [
   { path: "tds", label: "TDS", icon: Percent, roles: [] },
   { path: "activity-log", label: "Activity Log", icon: History, roles: [] },
 ];
+
+/** The two interview pages, joined in the menu (25 Dec 2026). */
+export const INTERVIEW_PAGES = ["calendar", "my-interviews"];
+
+/**
+ * One "Interviews" entry instead of two — PURE, and it runs AFTER access is decided:
+ * it only joins entries this login already has. With one of the two pages the entry
+ * stays exactly as it was; with both, the entry opens the `first` page and the shell
+ * prints the pages as tabs. Each page keeps its own address and permission.
+ */
+export function joinInterviews(items: CrmNavItem[], first = "calendar"): CrmNavItem[] {
+  const pages = items.filter((n) => INTERVIEW_PAGES.includes(n.path));
+  if (pages.length < 2) return items;
+  const members = [...pages].sort((a, b) => Number(b.path === first) - Number(a.path === first));
+  const joined: CrmNavItem = { ...pages[0], path: members[0].path, label: "Interviews", icon: CalendarClock, members };
+  return items.flatMap((n) => (n === pages[0] ? [joined] : pages.includes(n) ? [] : [n]));
+}
