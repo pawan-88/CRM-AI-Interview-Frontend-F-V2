@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
-import { courseLine, ModuleViewer, MyLearning, nextWords, startIndex, unanswered, type Assignment } from "./LearningParts";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { courseLine, FileViewer, ModuleViewer, MyLearning, nextMediaUrl, nextWords, startIndex, unanswered, type Assignment } from "./LearningParts";
 import { moduleTestWords, questionProblem, testWords } from "../../pages/TrainingLibrary";
 
 vi.mock("../../api", () => ({
@@ -75,5 +75,23 @@ describe("training helpers", () => {
     expect(buttons[0]).toHaveProperty("disabled", false);
     expect(buttons[1]).toHaveProperty("disabled", true);
     expect(screen.getByText("0 of 2 modules done · given by Riya")).toBeTruthy();
+  });
+
+  it("keeps playing the same link when the module is read again, and falls back to our own server", () => {
+    const file = (url: string, direct?: string) => ({ key: "v1", name: "CAN DAY1.mp4", size: 1, mime: "video/mp4", kind: "video",
+      source: "onedrive", url, direct_url: direct }) as never;
+    const { container, rerender } = render(<FileViewer file={file("https://cdn/3/v1?exp=1", "/api/training-files/3/v1?exp=1")} />);
+    const src = () => container.querySelector("video")!.getAttribute("src");
+    const first = container.querySelector("video");
+    rerender(<FileViewer file={file("https://cdn/3/v1?exp=2", "/api/training-files/3/v1?exp=2")} />);
+    expect(src()).toBe("https://cdn/3/v1?exp=1");                       // a re-read never restarts the video
+    expect(container.querySelector("video")).toBe(first);
+    fireEvent.error(first!);
+    expect(src()).toBe("https://cdn/3/v1?exp=2");                       // the fresh link first
+    fireEvent.error(first!);
+    expect(src()).toBe("/api/training-files/3/v1?exp=2");               // then our own server
+    fireEvent.error(first!);
+    expect(src()).toBe("/api/training-files/3/v1?exp=2");               // nothing left: no loop
+    expect(nextMediaUrl({ url: "/a" }, ["/a"])).toBeNull();
   });
 });

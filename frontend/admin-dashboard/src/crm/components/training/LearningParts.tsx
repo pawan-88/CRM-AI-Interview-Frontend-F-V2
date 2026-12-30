@@ -12,7 +12,7 @@
  *                               the order Admin / RMG set (21 Dec 2026, ModuleOrder.tsx).
  *  - `FileViewer`             — one training file, by kind.
  */
-import { useCallback, useEffect, useRef, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useMemo, useState, type SyntheticEvent } from "react";
 import {
   BookOpen, CheckCircle2, ChevronDown, ClipboardCheck, Clock, Download, FileText, GraduationCap, Image as ImageIcon,
   Lock, Music, PlayCircle, Presentation, RotateCcw, Send, Sheet, Trophy, Video, XCircle,
@@ -31,7 +31,7 @@ type Toast = (m: string, k?: "ok" | "err") => void;
 export type StepStatus = "locked" | "open" | "done";
 export type TrainingFile = {
   key: string; name: string; size: number | null; mime: string | null; kind: string; source: string;
-  url?: string; preview_url?: string; pdf_url?: string; modified?: string | null;
+  url?: string; direct_url?: string; preview_url?: string; pdf_url?: string; modified?: string | null;
   /** The employee's progress on this file (learning payloads only). */
   status?: StepStatus; label?: string; has_test?: boolean; questions?: number; pass_mark?: number | null;
   attempts?: number; best_score?: number | null; last_score?: number | null; passed?: boolean | null;
@@ -134,16 +134,49 @@ const STATUS_LOOK: Record<ProgressRow["status"], string> = {
 
 /* ------------------------------------------------------------------ one file */
 
+/** PURE — the link to try after `failed` could not be played: the fresh one, then our own
+ *  server's (`direct_url`, sent beside a CloudFront link), or null when both were tried. */
+export function nextMediaUrl(file: Pick<TrainingFile, "url" | "direct_url">, tried: string[]): string | null {
+  return [file.url, file.direct_url].find((u): u is string => !!u && !tried.includes(u)) ?? null;
+}
+
+/** A video / audio file. It keeps the link it started with: the module is read again every
+ *  10 s while a test is being written, and a new link would restart the video (28 Dec 2026).
+ *  When the link stops working it moves to the next one and carries on from the same second. */
+function MediaPlayer({ file }: { file: TrainingFile }) {
+  const [src, setSrc] = useState(file.url);
+  const tried = useRef<string[]>([]);
+  const resume = useRef<{ at: number; playing: boolean } | null>(null);
+  const props = {
+    src, controls: true,
+    onTimeUpdate: (e: SyntheticEvent<HTMLMediaElement>) => {
+      if (e.currentTarget.currentTime > 0) resume.current = { at: e.currentTarget.currentTime, playing: !e.currentTarget.paused };
+    },
+    onLoadedMetadata: (e: SyntheticEvent<HTMLMediaElement>) => {
+      const r = resume.current;
+      if (!r || !tried.current.length || e.currentTarget.currentTime > 0) return;
+      e.currentTarget.currentTime = r.at;
+      if (r.playing) void e.currentTarget.play().catch(() => undefined);
+    },
+    onError: () => {
+      if (src) tried.current.push(src);
+      const next = nextMediaUrl(file, tried.current);
+      if (next) setSrc(next);
+    },
+  };
+  if (file.kind === "audio") {
+    // eslint-disable-next-line jsx-a11y/media-has-caption
+    return <audio {...props} className="w-full" />;
+  }
+  // Training videos come from OneDrive without caption files.
+  // eslint-disable-next-line jsx-a11y/media-has-caption
+  return <video {...props} controlsList="nodownload" preload="metadata"
+                className="max-h-[70vh] w-full rounded-card bg-black" onContextMenu={(e) => e.preventDefault()} />;
+}
+
 export function FileViewer({ file }: { file: TrainingFile }) {
   if (!file.url) return <p className="p-4 text-sm text-muted">Open the module to see this file.</p>;
-  if (file.kind === "video") {
-    // Training videos come from OneDrive without caption files.
-    // eslint-disable-next-line jsx-a11y/media-has-caption
-    return <video key={file.url} src={file.url} controls controlsList="nodownload" preload="metadata"
-                  className="max-h-[70vh] w-full rounded-card bg-black" onContextMenu={(e) => e.preventDefault()} />;
-  }
-  // eslint-disable-next-line jsx-a11y/media-has-caption
-  if (file.kind === "audio") return <audio key={file.url} src={file.url} controls className="w-full" />;
+  if (file.kind === "video" || file.kind === "audio") return <MediaPlayer key={file.key} file={file} />;
   if (file.pdf_url) {
     // 9 Dec 2026: PowerPoint / Word / Excel from OneDrive are shown as the PDF OneDrive
     // makes of them — readable and zoomable on a phone as on a laptop.

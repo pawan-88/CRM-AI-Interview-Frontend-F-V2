@@ -63,7 +63,8 @@ export function RowActions({
   canDelete?: boolean;
   deleteSuccessMessage?: string;
   /** When delete is blocked (409), show this secondary action in ConfirmModal. */
-  onDeactivate?: () => Promise<void>;
+  /** May return the words for the toast (the server's own message). */
+  onDeactivate?: () => Promise<string | void>;
   deactivateLabel?: string;
   deactivateSuccessMessage?: string;
   /** Opt-in tinted icons (view=brand, edit=violet, delete=rose) — the 28 Aug
@@ -106,8 +107,8 @@ export function RowActions({
     if (!onDeactivate) return;
     setSecondaryBusy(true);
     try {
-      await onDeactivate();
-      notify(deactivateSuccessMessage || `${entity[0].toUpperCase()}${entity.slice(1)} deactivated`);
+      const said = await onDeactivate();
+      notify(said || deactivateSuccessMessage || `${entity[0].toUpperCase()}${entity.slice(1)} deactivated`);
       setConfirming(false);
       setDeleteError(null);
       await Promise.resolve(onDeleted());

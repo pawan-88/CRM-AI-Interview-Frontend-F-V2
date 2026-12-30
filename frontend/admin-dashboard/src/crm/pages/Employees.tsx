@@ -8,7 +8,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { motion, useReducedMotion } from "framer-motion";
 import {
   Briefcase, Building2, CalendarDays, ChevronDown, Download, FileSpreadsheet, FolderOpen, GraduationCap,
-  FolderInput, FolderLock, History, IdCard, Layers, LogOut, Mail, Sparkles, UserX, MapPin, Pencil, Phone, Plus, Save, Trash2, User, UserCheck, Users, X,
+  FolderInput, FolderLock, History, IdCard, KeyRound, Layers, LogOut, Mail, Sparkles, UserX, MapPin, Pencil, Phone, Plus, Save, Trash2, User, UserCheck, Users, X,
   type LucideIcon,
 } from "lucide-react";
 import { HERO_BTN, HERO_BTN_SOLID, PageHeader } from "../components/PageHeader";
@@ -22,6 +22,7 @@ import { CrmLink, crmNavigate, useCrmParams } from "../routerHooks";
 import { DataTable, type Column } from "../components/DataTable";
 import { RowActions, afterListDelete } from "../components/RowActions";
 import { EmployeeHistoryTab } from "./EmployeeHistory";
+import { BalanceCardView, PersonLeaveView, useLeaveRights, usePersonLeave } from "./leave/PersonLeave";
 import { FileLink, FileUploadButton } from "../components/FileUpload";
 import {
   btnPrimary, btnSecondary, ConfirmModal, EmptyState, ErrorBox, Field, inputCls,
@@ -944,7 +945,7 @@ export function EmployeesListPage() {
             deleteUrl={`/api/employees/${r.id}`}
             deleteNote={isAdminUser
               ? "As Admin this also removes their project assignments, timesheets, leave applications, leave ledger and balances. A tax invoice raised from their timesheets still has to be deleted first."
-              : "An employee with project assignments, timesheets or leave records cannot be deleted — deactivate them instead."}
+              : "An employee with project assignments, timesheets or leave records cannot be deleted — deactivate them instead (their Orbit login is switched off too)."}
             onDeleted={() => afterListDelete(r.id, setRows, load)}
             notify={showToast}
             canEdit
@@ -952,7 +953,7 @@ export function EmployeesListPage() {
             onDeactivate={
               r.is_active
                 ? async () => {
-                    await crmPut(`/api/employees/${r.id}`, { is_active: false });
+                    return (await crmPut(`/api/employees/${r.id}`, { is_active: false })).message;
                   }
                 : undefined
             }
@@ -992,6 +993,8 @@ export function EmployeesListPage() {
 
 const DETAIL_TABS = [
   { key: "profile", label: "Profile" },
+  /* Whoever may open the Leave Desk (HR, or the Leave Applications grant) — 30 Dec 2026. */
+  { key: "leave", label: "Leave" },
   { key: "employee_history", label: "History" },
   { key: "history", label: "Project History" },
   /* HR (and Admin / CEO) only — 26 Nov 2026; the server refuses everyone else. */
@@ -999,6 +1002,7 @@ const DETAIL_TABS = [
 ];
 const DETAIL_TAB_ICONS: Record<string, LucideIcon> = {
   profile: UserCheck,
+  leave: CalendarDays,
   employee_history: History,
   history: Briefcase,
   documents: FolderLock,
@@ -1027,7 +1031,8 @@ export function EmployeeDetailPage() {
   const [error, setError] = useState("");
   const [tab, setTab] = usePageTab<string>("tab", "profile", DETAIL_TABS.map((t) => t.key));
   const pageSub = useSubTabs("employees");   // sub-tabs a template can switch off (22 Oct 2026)
-  const DETAIL_TABS_SHOWN = DETAIL_TABS.filter((t) => (t.key === "documents" ? canSeeDocs : pageSub.allowed(t.key)));
+  const canSeeLeave = useLeaveRights().view;
+  const DETAIL_TABS_SHOWN = DETAIL_TABS.filter((t) => (t.key === "documents" ? canSeeDocs : t.key === "leave" ? canSeeLeave : pageSub.allowed(t.key)));
   const shownTab = DETAIL_TABS_SHOWN.some((t) => t.key === tab) ? tab : (DETAIL_TABS_SHOWN[0]?.key || "");
   /* Lazy-load flag: the 360° History view mounts (and fetches) only on first
    * open, then stays mounted (hidden) so switching tabs doesn't refetch. */
@@ -1103,6 +1108,11 @@ export function EmployeeDetailPage() {
                     ? <a href={`mailto:${emp.email}`} className={`${pillCls} hover:bg-white/25`}><Mail size={12} aria-hidden /> {emp.email}</a>
                     : <span className={pillCls}><Mail size={12} aria-hidden /> {emp.email}</span>
                 )}
+                {emp.login && (
+                  <span className={pillCls} title={`Orbit login: ${emp.login.username}. It follows the Active / Inactive status.`}>
+                    <KeyRound size={12} aria-hidden /> Orbit login {emp.login.active ? "on" : "off"}
+                  </span>
+                )}
                 {emp.phone && <span className={pillCls}><Phone size={12} aria-hidden /> {emp.phone}</span>}
                 {emp.last_working_day && (
                   <span className={`${pillCls} bg-rose-500/30`} title="Last working day">
@@ -1165,7 +1175,9 @@ export function EmployeeDetailPage() {
         </div>
       </header>
 
-      {shownTab === "profile" && <EmployeeProfile {...common} />}
+      {shownTab === "profile" && <EmployeeProfile {...common} onLeave={canSeeLeave ? () => setTab("leave") : undefined} />}
+
+      {shownTab === "leave" && <PersonLeaveView key={emp.id} id={emp.id} toast={showToast} />}
 
       {exitOpen && <ExitDateModal emp={emp} onClose={() => setExitOpen(false)}
         onSaved={(msg) => { setExitOpen(false); showToast(msg); load(); }} />}
@@ -1331,7 +1343,8 @@ function DetailsCard({ cardKey, emp, canWrite, onSaved, showToast, masters, open
     if (!draft) return;
     const err = validationError(Object.fromEntries(Object.keys(payload).map((k) => [k, draft[k]])));
     if (err) { showToast(err, "err"); return; }
-    if (await save(payload, `${spec.title} saved`)) setDraft(null);
+    // A status change also switches the Orbit login: say what the server did.
+    if (await save(payload, "is_active" in payload ? null : `${spec.title} saved`)) setDraft(null);
   };
 
   const inputFor = (f: EmpField) => (
@@ -1340,6 +1353,13 @@ function DetailsCard({ cardKey, emp, canWrite, onSaved, showToast, masters, open
         <EmpFieldInput f={f} value={draft![f.key]} masters={masters} current={f.display ? emp[f.display] : null}
           disabled={locked(f)} onChange={(v) => setDraft((d) => (d ? { ...d, [f.key]: v } : d))} />
       </Field>
+      {f.key === "is_active" && emp.login && Boolean(draft![f.key]) !== Boolean(emp.is_active) && (
+        <p className="mt-1 text-xs font-semibold text-warning">
+          {draft![f.key]
+            ? "If this page switched their Orbit login off, it comes back on."
+            : "Saving also switches off their Orbit login."}
+        </p>
+      )}
     </div>
   );
 
@@ -1466,7 +1486,23 @@ function MoreSection({ title, hint, icon: Icon, children, defaultOpen = false }:
   );
 }
 
-function EmployeeProfile({ emp, canWrite, onSaved, showToast }: SectionProps) {
+/** The company leave balances in short, with the way to the Leave tab; a person no company
+ *  leave policy covers (and never did this year) keeps the older table with its editing. */
+function LeaveInShort({ employeeId, onOpen, fallback }: { employeeId: number; onOpen: () => void; fallback: React.ReactNode }) {
+  const { data, error } = usePersonLeave(employeeId);
+  if (error || (data && data.cards.length === 0)) return <>{fallback}</>;
+  if (!data) return null;
+  return (
+    <SectionCard title={`Leave balances ${data.year}`} subtitle={data.policy?.name}
+      headerExtra={<button type="button" className={btnSecondary} onClick={onOpen}><CalendarDays size={14} /> Leave history</button>}>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {data.cards.map((c) => <BalanceCardView key={c.leave_type_id} c={c} year={data.year} />)}
+      </div>
+    </SectionCard>
+  );
+}
+
+function EmployeeProfile({ emp, canWrite, onSaved, showToast, onLeave }: SectionProps & { onLeave?: () => void }) {
   const acc = useCrmAccess("employees");
   const canSeeCtc = acc.canViewField("current_ctc");
   const canEditCtc = acc.canEditField("current_ctc");
@@ -1476,6 +1512,7 @@ function EmployeeProfile({ emp, canWrite, onSaved, showToast }: SectionProps) {
   const [open, setOpen] = useState<OpenSignal>(null);
   const common = { emp, canWrite, onSaved, showToast, masters, open, skip, locked };
   const resigned = Boolean(emp.is_resigned || emp.is_exit);
+  const leaveTable = <LeaveBalancesSection employeeId={emp.id} canWrite={canWrite} showToast={showToast} />;
 
   /* CV upload persists immediately (independent of the card's edit mode). */
   const cv = (
@@ -1502,7 +1539,7 @@ function EmployeeProfile({ emp, canWrite, onSaved, showToast }: SectionProps) {
       </div>
       <ProjectsSection emp={emp} />
       <AddressSection emp={emp} canWrite={canWrite} onSaved={onSaved} showToast={showToast} />
-      <LeaveBalancesSection employeeId={emp.id} canWrite={canWrite} showToast={showToast} />
+      {onLeave ? <LeaveInShort employeeId={emp.id} onOpen={onLeave} fallback={leaveTable} /> : leaveTable}
       <MoreSection title="More details" icon={FolderOpen}
         hint={`Education · Attendance rule${resigned ? "" : " · Resignation"} — open only when you need them`}>
         <EducationSection employeeId={emp.id} canWrite={canWrite} showToast={showToast} />
@@ -2172,10 +2209,10 @@ function ExitDateModal({ emp, onClose, onSaved }: { emp: any; onClose: () => voi
         </DialogSection>
         {lwd && !problem && (
           <WhatHappens tone="rose" items={past ? [
-            { icon: UserX, text: <>The last working day has passed — <b>{emp.full_name}</b> becomes <b>Inactive</b> as soon as you save.</> },
+            { icon: UserX, text: <>The last working day has passed — <b>{emp.full_name}</b> becomes <b>Inactive</b> as soon as you save, and their Orbit login is switched off.</> },
           ] : [
             { icon: UserCheck, text: <>Stays <b>Active</b> (on notice) until {fmtDate(lwd)}.</> },
-            { icon: UserX, text: <>Becomes <b>Inactive</b> automatically on {fmtDate(addDaysKey(lwd, 1))} — nothing else to do.</> },
+            { icon: UserX, text: <>Becomes <b>Inactive</b> on {fmtDate(addDaysKey(lwd, 1))} by itself, and their Orbit login is switched off.</> },
           ]} />
         )}
         <DialogFailure message={err} />
@@ -2205,8 +2242,8 @@ function SeparationStatusHint({ lwd }: { lwd: string }) {
       ? "bg-rose-50 text-rose-800 dark:bg-rose-950/30 dark:text-rose-200"
       : "bg-amber-50 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200"}`}>
       {past
-        ? "The last working day has passed — saving marks this employee Inactive."
-        : `Stays Active until ${fmtDate(lwd)}, then becomes Inactive automatically.`}
+        ? "The last working day has passed — saving marks this employee Inactive and switches off their Orbit login."
+        : `Stays Active until ${fmtDate(lwd)}, then becomes Inactive and the Orbit login is switched off.`}
     </p>
   );
 }

@@ -26,7 +26,7 @@ export type BulkResult = {
   mode: BulkMode;
   dry_run?: boolean;
   created: (RowRef & { fields: string[] })[];
-  updated: (RowRef & { fields: string[]; matched_by?: string | null })[];
+  updated: (RowRef & { fields: string[]; matched_by?: string | null; login?: string | null })[];
   unchanged: RowRef[];
   kept: (RowRef & { fields: string[] })[];
   failed: (RowRef & { error: string })[];
@@ -298,6 +298,7 @@ function ResultView({ r, done }: { r: BulkResult; done?: boolean }) {
           {r.updated.slice(0, LIST_MAX).map((x) => (
             <PersonLine key={`u${x.row}`} r={x} done={done}>
               <Chips items={x.fields} tone="bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200" />
+              {x.login && <span className="text-xs font-semibold text-warning">{x.login}</span>}
             </PersonLine>
           ))}
         </Block>

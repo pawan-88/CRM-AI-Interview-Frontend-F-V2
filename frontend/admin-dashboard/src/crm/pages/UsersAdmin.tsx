@@ -159,8 +159,8 @@ type UserRow = {
   has_employee?: boolean;
 };
 
-type UserCounts = { total: number; active: number; inactive: number; no_role: number; password_pending: number };
-type UserStatusFilter = "" | "active" | "inactive" | "no_role" | "password_pending";
+type UserCounts = { total: number; active: number; inactive: number; no_role: number; password_pending: number; left?: number };
+type UserStatusFilter = "" | "active" | "inactive" | "no_role" | "password_pending" | "left";
 /** Access Templates were merged into Roles (27 Oct 2026, B-V2 migration 0149):
  *  every role carries its own permissions, so the hub is Users · Roles &
  *  permissions · Audit log. An old `?tab=templates` link opens Roles. */
@@ -828,6 +828,9 @@ export function UsersAdminPage() {
   const [pausedIds, setPausedIds] = useState<Set<number>>(new Set());
   const [pauseBusyId, setPauseBusyId] = useState<number | null>(null);
   const [showStops, setShowStops] = useState(false);
+  /* Logins still on although the person is Inactive on Employees (30 Dec 2026). */
+  const [pickedLeft, setPickedLeft] = useState<Set<number>>(new Set());
+  const [offLeft, setOffLeft] = useState(false);
   const dSearch = useDebounced(search);
   const counts = (meta as (Meta & { counts?: UserCounts }) | undefined)?.counts;
 
@@ -891,7 +894,7 @@ export function UsersAdminPage() {
   useEffect(() => {
     if (isAdmin) load();
   }, [isAdmin, load]);
-  useEffect(() => { setPage(1); }, [dSearch, statusFilter, roleFilter]);
+  useEffect(() => { setPage(1); setPickedLeft(new Set()); }, [dSearch, statusFilter, roleFilter]);
 
   /** Something changed — reload the list and the audit log. */
   const changed = useCallback((message?: string) => {
@@ -903,6 +906,20 @@ export function UsersAdminPage() {
   if (!isAdmin) {
     return <ErrorBox error="Access denied: the Users page is available to Admin and CEO only." />;
   }
+
+  const switchOffLeft = async () => {
+    setBusy(true);
+    try {
+      const res = await crmPost("/api/users/switch-off-left", { user_ids: [...pickedLeft] });
+      setOffLeft(false);
+      setPickedLeft(new Set());
+      changed(res.message || "Logins switched off");
+    } catch (e: any) {
+      notify(e?.message || "Could not switch the logins off", "err");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const activate = async () => {
     if (!activateFor) return;
@@ -1070,6 +1087,7 @@ export function UsersAdminPage() {
     { key: "inactive", label: `Deactivated${counts ? ` · ${counts.inactive}` : ""}` },
     ...(counts?.no_role ? [{ key: "no_role", label: `No role · ${counts.no_role}` }] : []),
     ...(counts?.password_pending ? [{ key: "password_pending", label: `Password pending · ${counts.password_pending}` }] : []),
+    ...(counts?.left || statusFilter === "left" ? [{ key: "left", label: `Left Karnex · ${counts?.left ?? 0}` }] : []),
   ];
   const roleOptions = [
     ...CRM_ROLES.map((r) => ({ value: r, label: r.replace(/_/g, " ") })),
@@ -1129,7 +1147,26 @@ export function UsersAdminPage() {
       {header}
       {showStops && <EmailStopDialog notify={notify} onClose={() => setShowStops(false)} onChanged={setPausedIds} />}
       {error && <div className="mb-3"><ErrorBox error={error} onRetry={load} /></div>}
+      {statusFilter === "left" && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-card border border-warning bg-warning-soft px-4 py-3">
+          <p className="min-w-0 flex-1 text-sm text-primary">
+            These people are <b>Inactive</b> on Employees but can still sign in. Tick the ones to switch off.
+          </p>
+          <button type="button" className="btn-depth rounded-control bg-rose-600 px-3.5 py-2 text-sm font-semibold text-[#fff] disabled:opacity-50"
+            disabled={!pickedLeft.size} onClick={() => setOffLeft(true)}>
+            Switch off {pickedLeft.size || ""} login{pickedLeft.size === 1 ? "" : "s"}
+          </button>
+        </div>
+      )}
+      {offLeft && (
+        <ConfirmModal title="Switch off these logins?" danger busy={busy}
+          message={`${pickedLeft.size} login${pickedLeft.size === 1 ? "" : "s"} of people who left. They cannot sign in afterwards; nothing they did is deleted. You can activate a login again any time.`}
+          confirmLabel="Switch off" onConfirm={() => void switchOffLeft()} onClose={() => setOffLeft(false)} />
+      )}
       <DataTable
+        selectable={statusFilter === "left"}
+        selectedIds={pickedLeft}
+        onSelectionChange={(n) => setPickedLeft(new Set([...n].map(Number)))}
         columns={columns}
         rows={rows}
         meta={meta}

@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  CalendarDays, CalendarHeart, Check, ClipboardList, Copy, Pencil, Plus, RefreshCcw, Save, Scale, Search, ShieldCheck, Trash2, UserRound, Users,
+  CalendarDays, CalendarHeart, ClipboardList, Copy, History, Pencil, Plus, RefreshCcw, Save, Scale, Search, ShieldCheck, Trash2, Users,
 } from "lucide-react";
 import { crmDelete, crmGet, crmPost, crmPut } from "../../api";
 import { usePageTab, useSessionState } from "../../lib/pageState";
@@ -16,12 +16,15 @@ import { DialogActions, DialogFailure, DialogHero, DialogSection, ReasonBox } fr
 import { LoadingBlock, Panel } from "../employee/parts";
 import { DecideButtons, RequestRow } from "./MyLeaveDesk";
 import { HolidayCalendarView } from "./HolidayCalendar";
-import { ABSENCE_NAME, absenceText, leaveLabel, ruleWords, type LeaveApp, type LeaveSummary } from "./leaveModel";
+import { LeaveBalancesView } from "./LeaveBalances";
+import { LeaveHistoryView } from "./LeaveHistory";
+import { ABSENCE_NAME, absenceText, leaveLabel, ruleWords, type LeaveApp } from "./leaveModel";
 
-type Tab = "requests" | "away" | "policies" | "holidays" | "balances";
+type Tab = "requests" | "away" | "history" | "policies" | "holidays" | "balances";
 const TABS: { key: Tab; label: string; icon: typeof Users }[] = [
   { key: "requests", label: "Requests", icon: ClipboardList },
   { key: "away", label: "On leave", icon: CalendarDays },
+  { key: "history", label: "Leave history", icon: History },
   { key: "policies", label: "Leave policies", icon: ShieldCheck },
   { key: "holidays", label: "Holiday calendar", icon: CalendarHeart },
   { key: "balances", label: "Balances", icon: Scale },
@@ -52,7 +55,7 @@ export function LeaveDeskPage() {
     <div className="space-y-4">
       {toastEl}
       <PageHeader icon={CalendarDays} accent="teal" eyebrow="HR" title="Leave desk"
-        subtitle="Approve requests, see who is away, and set the leave policies each role gets and the holiday calendar."
+        subtitle="Approve requests, see who is away and who took how much leave, and set the leave policies each role gets and the holiday calendar."
         stats={pendingCount != null ? [{ label: "waiting", value: pendingCount }] : undefined}>
         <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Sections">
           {TABS.map(({ key, label, icon: Icon }) => (
@@ -66,9 +69,10 @@ export function LeaveDeskPage() {
       </PageHeader>
       {tab === "requests" && <RequestsTab toast={toast} onCount={setPendingCount} />}
       {tab === "away" && <AwayTab />}
+      {tab === "history" && <LeaveHistoryView mode="hr" />}
       {tab === "policies" && <PoliciesTab toast={toast} />}
       {tab === "holidays" && <HolidayCalendarView mode="hr" toast={toast} />}
-      {tab === "balances" && <BalancesTab toast={toast} />}
+      {tab === "balances" && <LeaveBalancesView toast={toast} onPolicies={() => setTab("policies")} />}
     </div>
   );
 }
@@ -536,144 +540,3 @@ function PolicyEditor({ initial, meta, onClose, onSaved }: {
 }
 
 /* ------------------------------------------------------------------ balances */
-
-type BalRow = { id: number; name: string; code?: string | null; policy: LeaveSummary["policy"]; cards: LeaveSummary["cards"];
-  reporting_manager: { id: number; name: string } | null };
-
-function BalancesTab({ toast }: { toast: (m: string, k?: "ok" | "err") => void }) {
-  const [q, setQ] = useState("");
-  const [search, setSearch] = useState("");
-  const [rows, setRows] = useState<BalRow[] | null>(null);
-  const [error, setError] = useState("");
-  const [open, setOpen] = useState<number | null>(null);
-  useEffect(() => { const t = window.setTimeout(() => setSearch(q), 350); return () => window.clearTimeout(t); }, [q]);
-  const load = useCallback(async () => {
-    setError("");
-    try { setRows((await crmGet<BalRow[]>(`/api/leave/hr/balances?limit=200${search ? `&search=${encodeURIComponent(search)}` : ""}`)).data || []); }
-    catch (e) { setError((e as Error).message); }
-  }, [search]);
-  useEffect(() => { void load(); }, [load]);
-  const types = useMemo(() => {
-    const names: string[] = [];
-    for (const r of rows || []) for (const c of r.cards) if (!names.includes(c.name)) names.push(c.name);
-    return names;
-  }, [rows]);
-  if (error) return <ErrorBox error={error} onRetry={load} />;
-  return (
-    <Panel action={(
-      <div className="relative">
-        <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
-        <input className={`${inputCls} !w-64 pl-8`} placeholder="Name or Emp ID" value={q} onChange={(e) => setQ(e.target.value)} />
-      </div>
-    )} title="Balances" subtitle="Everyone a leave policy covers. Click a person to see their history or adjust.">
-      {!rows ? <LoadingBlock /> : rows.length === 0 ? <p className="text-sm text-muted">No one found.</p> : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-sm">
-            <thead><tr className="border-b border-subtle text-left text-xs uppercase tracking-wider text-muted">
-              <th className="py-2 pr-3">Employee</th><th className="py-2 pr-3">Policy</th>
-              {types.map((t) => <th key={t} className={`py-2 pr-3 ${absenceText(t)}`}>{leaveLabel(t)}</th>)}
-              <th className="py-2 pr-3">Manager</th>
-            </tr></thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id} className="cursor-pointer border-b border-subtle hover:bg-surface-2" onClick={() => setOpen(r.id)}>
-                  <td className="py-2 pr-3"><div className="font-semibold text-primary">{r.name}</div><div className="text-xs text-muted">{r.code}</div></td>
-                  <td className="py-2 pr-3 text-xs text-secondary">{r.policy?.name || "—"}</td>
-                  {types.map((t) => {
-                    const c = r.cards.find((x) => x.name === t);
-                    return <td key={t} className="py-2 pr-3">{!c ? "—" : c.unlimited ? <span className="text-xs text-muted">no limit · {c.taken} taken</span>
-                      : <span><b>{c.available ?? 0}</b><span className="text-xs text-muted"> left · {c.taken} taken</span></span>}</td>;
-                  })}
-                  <td className="py-2 pr-3 text-xs text-secondary">{r.reporting_manager?.name || "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {open != null && <EmployeeLeaveModal id={open} onClose={() => setOpen(null)} onChanged={(m) => { toast(m); void load(); }} />}
-    </Panel>
-  );
-}
-
-function EmployeeLeaveModal({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: (m: string) => void }) {
-  const [d, setD] = useState<LeaveSummary | null>(null);
-  const [error, setError] = useState("");
-  const [adj, setAdj] = useState<{ type: number; amount: string; note: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => {
-    try { setD((await crmGet<LeaveSummary>(`/api/leave/hr/employees/${id}`)).data); } catch (e) { setError((e as Error).message); }
-  }, [id]);
-  useEffect(() => { void load(); }, [load]);
-  const saveAdj = async () => {
-    if (!adj || busy) return;
-    setBusy(true);
-    try {
-      const r = await crmPost("/api/leave/hr/balances/adjust", { employee_id: id, leave_type_id: adj.type, amount: Number(adj.amount), note: adj.note });
-      setAdj(null); onChanged(r.message || "Saved"); void load();
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
-  };
-  return (
-    <Modal title={d?.employee?.name || "Leave"} onClose={onClose} xl
-      hero={<DialogHero tone="emerald" icon={UserRound} eyebrow={d?.policy?.name || "Leave"} title={d?.employee?.name || "Leave"}
-        subtitle={d?.reporting_manager ? `Reports to ${d.reporting_manager.name}` : "No reporting manager on record"} />}>
-      {error && <ErrorBox error={error} />}
-      {!d ? <LoadingBlock /> : (
-        <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {d.cards.map((c) => (
-              <div key={c.leave_type_id} className="rounded-xl border border-subtle p-3">
-                <div className="flex items-center justify-between"><b className={absenceText(c.name) || "text-primary"}>{leaveLabel(c.name)}</b>
-                  {!c.unlimited && <button type="button" className="text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300"
-                    onClick={() => setAdj({ type: c.leave_type_id, amount: "", note: "" })}>Adjust</button>}</div>
-                <div className="mt-1 text-2xl font-extrabold">{c.unlimited ? "∞" : c.available ?? 0}</div>
-                <div className="text-xs text-muted">{ruleWords(c)}</div>
-                <div className="mt-1 text-xs text-secondary">Credited {c.accrued} · Carried {c.carried} · Taken {c.taken}{c.pending ? ` · Waiting ${c.pending}` : ""}</div>
-              </div>
-            ))}
-          </div>
-          {adj && (
-            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:bg-amber-950/30">
-              <div className="grid gap-3 sm:grid-cols-[140px_minmax(0,1fr)_auto]">
-                <label className="text-xs font-semibold text-secondary">Days (+ add, − take off)
-                  <input type="number" step={0.5} className={`${inputCls} mt-1`} value={adj.amount} onChange={(e) => setAdj({ ...adj, amount: e.target.value })} />
-                </label>
-                <label className="text-xs font-semibold text-secondary">Why (shown in the history)
-                  <input className={`${inputCls} mt-1`} value={adj.note} onChange={(e) => setAdj({ ...adj, note: e.target.value })} placeholder="e.g. Comp-off for weekend release" />
-                </label>
-                <div className="flex items-end gap-2">
-                  <button type="button" className="h-10 rounded-xl px-3 text-sm ring-1 ring-subtle" onClick={() => setAdj(null)}>Cancel</button>
-                  <button type="button" disabled={busy || !Number(adj.amount) || adj.note.trim().length < 5} onClick={() => void saveAdj()}
-                    className="inline-flex h-10 items-center gap-1 rounded-xl bg-amber-600 px-3 text-sm font-bold text-white disabled:opacity-50"><Check size={14} /> Save</button>
-                </div>
-              </div>
-            </div>
-          )}
-          <Panel title="Requests">
-            {(d.applications || []).length === 0 ? <p className="text-sm text-muted">No requests.</p> : (
-              <div className="space-y-2">{(d.applications || []).map((a) => <RequestRow key={a.id} a={a} />)}</div>
-            )}
-          </Panel>
-          <Panel title={`Balance history ${d.year}`}>
-            {(d.ledger || []).length === 0 ? <p className="text-sm text-muted">Nothing credited yet this year.</p> : (
-              <table className="w-full text-sm">
-                <tbody>
-                  {(d.ledger || []).map((l) => (
-                    <tr key={l.id} className="border-b border-subtle">
-                      <td className="py-1.5 pr-3 text-xs text-muted">{l.at ? new Date(l.at).toLocaleDateString("en-IN") : ""}</td>
-                      <td className={`py-1.5 pr-3 ${absenceText(l.leave_type_name)}`}>{leaveLabel(l.leave_type_name)}</td>
-                      <td className="py-1.5 pr-3 text-xs text-secondary">{l.kind}</td>
-                      <td className={`py-1.5 pr-3 font-semibold ${(l.amount || 0) < 0 ? "text-rose-600" : "text-emerald-700"}`}>{(l.amount || 0) > 0 ? "+" : ""}{l.amount}</td>
-                      <td className="py-1.5 pr-3 text-xs text-secondary">{l.note}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </Panel>
-        </div>
-      )}
-    </Modal>
-  );
-}
-

@@ -1,7 +1,7 @@
 /**
  * Leave (11 Dec 2026, user ask "like Keka"): the person's balances, Apply leave,
  * their requests, and — for a reporting manager — the team's requests to approve.
- * Route `my-leave`; `?tab=mine | team`, `?focus=<request id>` (the bell link).
+ * Route `my-leave`; `?tab=mine | holidays | team | team-history`, `?focus=<request id>` (the bell link).
  * Server: B-V2 `routers/crm/leave_desk.py` (`/api/leave/me`, `/api/leave/team`).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -11,6 +11,7 @@ import {
 import { crmGet, crmPost } from "../../api";
 import { usePageTab } from "../../lib/pageState";
 import { HolidayCalendarView, NextHolidaysCard } from "./HolidayCalendar";
+import { LeaveHistoryView } from "./LeaveHistory";
 import { Modal, useToast, inputCls, ErrorBox } from "../../components/ui";
 import { DecisionDialog, DialogActions, DialogFailure, DialogHero, DialogSection, ReasonBox, WhatHappens, useCtrlEnter, type DecisionSpec } from "../../components/dialogKit";
 import { LoadingBlock, NotLinked, PageTitle, Panel, UnderTabs } from "../employee/parts";
@@ -340,7 +341,7 @@ export function RequestRow({ a, focus, right, showPerson }: { a: LeaveApp; focus
 
 /* ------------------------------------------------------------------ page */
 
-type Tab = "mine" | "holidays" | "team";
+type Tab = "mine" | "holidays" | "team" | "team-history";
 
 export function MyLeaveDeskPage() {
   const [data, setData] = useState<LeaveSummary | null>(null);
@@ -348,7 +349,7 @@ export function MyLeaveDeskPage() {
   const [toastEl, toast] = useToast();
   const [apply, setApply] = useState<number | null | undefined>(undefined);
   const [cancelling, setCancelling] = useState<LeaveApp | null>(null);
-  const [tab, setTab] = usePageTab<Tab>("tab", "mine", ["mine", "holidays", "team"]);
+  const [tab, setTab] = usePageTab<Tab>("tab", "mine", ["mine", "holidays", "team", "team-history"]);
   const focus = Number(new URLSearchParams(window.location.search).get("focus") || 0) || null;
   const [team, setTeam] = useState<{ rows: LeaveApp[]; pending: number; all: number; away: LeaveApp[]; size: number } | null>(null);
   const [teamAll, setTeamAll] = useState(false);
@@ -373,6 +374,8 @@ export function MyLeaveDeskPage() {
   }, [focus, tab, team, data]);
 
   const isManager = !!data?.is_manager || (team?.all ?? 0) > 0;
+  // the two team tabs are a manager's; an old link falls back to the person's own leave
+  const shownTab: Tab = tab.startsWith("team") && !isManager ? "mine" : tab;
   if (error) {
     return /not linked/i.test(error) ? <NotLinked message={error} /> : <ErrorBox error={error} onRetry={load} />;
   }
@@ -398,12 +401,13 @@ export function MyLeaveDeskPage() {
           </button>
         )} />
       <UnderTabs<Tab> tabs={[{ key: "mine", label: "My leave" }, { key: "holidays", label: "Holiday calendar" },
-        ...(isManager ? [{ key: "team" as Tab, label: `Team requests${team?.pending ? ` (${team.pending})` : ""}` }] : [])]}
-        value={tab === "team" && !isManager ? "mine" : tab} onChange={(k) => setTab(k)} />
+        ...(isManager ? [{ key: "team" as Tab, label: `Team requests${team?.pending ? ` (${team.pending})` : ""}` },
+          { key: "team-history" as Tab, label: "Team leave history" }] : [])]}
+        value={shownTab} onChange={(k) => setTab(k)} />
 
       {tab === "holidays" && <HolidayCalendarView mode="employee" toast={toast} />}
 
-      {(tab === "mine" || (tab === "team" && !isManager)) && (
+      {shownTab === "mine" && (
         <>
           {data.cards.length === 0 ? (
             <Panel>
@@ -466,7 +470,9 @@ export function MyLeaveDeskPage() {
         </>
       )}
 
-      {tab === "team" && isManager && (
+      {shownTab === "team-history" && <LeaveHistoryView mode="manager" />}
+
+      {shownTab === "team" && (
         <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <Panel title="Leave requests from your team"
             subtitle={team ? `${team.pending} waiting for you · ${team.size} people in your team` : undefined}
